@@ -8,7 +8,7 @@ public final class AutoSellStateMachine {
 		WAITING_TO_RETRY,
 		TRANSFERRING,
 		CLOSE_DELAY,
-		POST_SALE_DELAY
+		WAITING_FOR_CLOSE
 	}
 
 	public enum Action {
@@ -79,8 +79,8 @@ public final class AutoSellStateMachine {
 			case WAITING_FOR_SCREEN -> waitForScreen(input, settings);
 			case WAITING_TO_RETRY -> waitToRetry(input, settings);
 			case TRANSFERRING -> transfer(input, settings);
-			case CLOSE_DELAY -> waitToClose(input, settings);
-			case POST_SALE_DELAY -> waitAfterSale();
+			case CLOSE_DELAY -> waitToClose(input);
+			case WAITING_FOR_CLOSE -> waitForClose(input, settings);
 		};
 	}
 
@@ -146,7 +146,7 @@ public final class AutoSellStateMachine {
 
 	private Action transfer(Input input, AutoSellSettings settings) {
 		if (!input.matchingSellScreen()) {
-			finishInterruptedTransfer(input, settings);
+			finishInterruptedTransfer(input);
 			return Action.TRANSFER_INTERRUPTED;
 		}
 
@@ -165,16 +165,16 @@ public final class AutoSellStateMachine {
 		return Action.NONE;
 	}
 
-	private Action waitToClose(Input input, AutoSellSettings settings) {
+	private Action waitToClose(Input input) {
 		if (!input.matchingSellScreen()) {
-			finishInterruptedTransfer(input, settings);
+			finishInterruptedTransfer(input);
 			return Action.TRANSFER_INTERRUPTED;
 		}
 
 		ticksRemaining--;
 		if (ticksRemaining <= 0) {
 			if (input.transferSucceeded()) {
-				startPostSaleDelay(settings);
+				startWaitingForClose();
 			} else {
 				phase = Phase.MONITORING;
 			}
@@ -184,13 +184,14 @@ public final class AutoSellStateMachine {
 		return Action.NONE;
 	}
 
-	private Action waitAfterSale() {
-		ticksRemaining--;
-		if (ticksRemaining <= 0) {
-			armed = true;
-			phase = Phase.MONITORING;
+	private Action waitForClose(Input input, AutoSellSettings settings) {
+		if (input.matchingSellScreen() || !input.normalGameplay()) {
+			return Action.NONE;
 		}
-		return Action.NONE;
+
+		armed = true;
+		phase = Phase.MONITORING;
+		return monitor(input, settings);
 	}
 
 	private Action beginTransfer() {
@@ -204,15 +205,14 @@ public final class AutoSellStateMachine {
 		ticksRemaining = settings.screenTimeoutTicks();
 	}
 
-	private void startPostSaleDelay(AutoSellSettings settings) {
+	private void startWaitingForClose() {
 		armed = false;
-		phase = Phase.POST_SALE_DELAY;
-		ticksRemaining = settings.postSaleDelayTicks();
+		phase = Phase.WAITING_FOR_CLOSE;
 	}
 
-	private void finishInterruptedTransfer(Input input, AutoSellSettings settings) {
+	private void finishInterruptedTransfer(Input input) {
 		if (input.transferSucceeded()) {
-			startPostSaleDelay(settings);
+			startWaitingForClose();
 		} else {
 			phase = Phase.MONITORING;
 		}

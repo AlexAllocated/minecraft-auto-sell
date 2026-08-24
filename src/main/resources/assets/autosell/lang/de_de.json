@@ -5,6 +5,6 @@
   "message.autosell.disabled": "Automatischer Verkauf deaktiviert",
   "message.autosell.timeout": "Automatischer Verkauf: Verkaufsfenster wurde nicht rechtzeitig geöffnet",
   "message.autosell.retry_scheduled": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; erneuter Versuch folgt gleich",
-  "message.autosell.interrupted": "Automatischer Verkauf: Übertragung unterbrochen; kein neuer Versuch bis Inventarplatz frei ist",
+  "message.autosell.interrupted": "Automatischer Verkauf: Übertragung unterbrochen; das aktuelle Fenster wurde nicht verändert",
   "message.autosell.no_progress": "Automatischer Verkauf: Kein Inventarplatz wurde frei; kein automatischer Neuversuch"
 }
