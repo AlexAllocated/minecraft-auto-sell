@@ -3,8 +3,9 @@
   "key.autosell.toggle": "Toggle Auto Sell",
   "message.autosell.enabled": "Auto Sell enabled",
   "message.autosell.disabled": "Auto Sell disabled",
-  "message.autosell.timeout": "Auto Sell: sell window did not open in time",
-  "message.autosell.retry_scheduled": "Auto Sell: sell window did not open; retrying shortly",
-  "message.autosell.interrupted": "Auto Sell: transfer interrupted; the current screen was left alone",
-  "message.autosell.no_progress": "Auto Sell: no inventory space was freed; no automatic retry will be made"
+  "message.autosell.screen_retry": "Auto Sell: sell window did not open; retry %s/%s scheduled",
+  "message.autosell.transfer_retry": "Auto Sell: transfer did not complete; retry %s/%s scheduled",
+  "message.autosell.click_retry": "Auto Sell: server did not acknowledge an item move; retrying (%s/%s)",
+  "message.autosell.auto_disabled": "Auto Sell recovery limit reached (%s retries); use the toggle key to enable it again",
+  "message.autosell.no_progress": "Auto Sell: no items moved; closing this sell window"
 }

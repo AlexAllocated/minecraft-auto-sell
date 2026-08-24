@@ -7,8 +7,10 @@ public final class AutoSellStateMachine {
 		WAITING_FOR_SCREEN,
 		WAITING_TO_RETRY,
 		TRANSFERRING,
+		WAITING_FOR_CLICK_ACK,
 		CLOSE_DELAY,
-		WAITING_FOR_CLOSE
+		WAITING_FOR_CLOSE,
+		POST_CLOSE_DELAY
 	}
 
 	public enum Action {
@@ -16,10 +18,12 @@ public final class AutoSellStateMachine {
 		SEND_SELL_COMMAND,
 		BEGIN_TRANSFER,
 		MOVE_NEXT_SLOT,
+		CLICK_ACKNOWLEDGED,
+		RETRY_PENDING_SLOT,
 		CLOSE_SCREEN,
-		SCREEN_TIMEOUT,
 		SCREEN_RETRY_SCHEDULED,
-		TRANSFER_INTERRUPTED
+		TRANSFER_RETRY_SCHEDULED,
+		AUTO_DISABLED
 	}
 
 	public record Input(
@@ -28,31 +32,35 @@ public final class AutoSellStateMachine {
 			boolean inventoryFull,
 			boolean matchingSellScreen,
 			boolean hasQueuedSlot,
-			boolean transferSucceeded
+			boolean transferSucceeded,
+			boolean clickAcknowledged
 	) {
 	}
 
 	private boolean enabled;
 	private boolean armed;
+	private boolean closeSucceeded;
 	private Phase phase = Phase.DISABLED;
 	private int ticksRemaining;
-	private int screenOpenRetriesRemaining;
+	private int retriesUsed;
 
 	public boolean toggle() {
 		enabled = !enabled;
 		armed = enabled;
+		closeSucceeded = false;
 		phase = enabled ? Phase.MONITORING : Phase.DISABLED;
 		ticksRemaining = 0;
-		screenOpenRetriesRemaining = 0;
+		retriesUsed = 0;
 		return enabled;
 	}
 
 	public void reset() {
 		enabled = false;
 		armed = false;
+		closeSucceeded = false;
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
-		screenOpenRetriesRemaining = 0;
+		retriesUsed = 0;
 	}
 
 	public boolean isEnabled() {
@@ -61,6 +69,10 @@ public final class AutoSellStateMachine {
 
 	public Phase phase() {
 		return phase;
+	}
+
+	public int retriesUsed() {
+		return retriesUsed;
 	}
 
 	public Action tick(Input input, AutoSellSettings settings) {
@@ -79,20 +91,22 @@ public final class AutoSellStateMachine {
 			case WAITING_FOR_SCREEN -> waitForScreen(input, settings);
 			case WAITING_TO_RETRY -> waitToRetry(input, settings);
 			case TRANSFERRING -> transfer(input, settings);
-			case CLOSE_DELAY -> waitToClose(input);
+			case WAITING_FOR_CLICK_ACK -> waitForClickAcknowledgement(input, settings);
+			case CLOSE_DELAY -> waitToClose(input, settings);
 			case WAITING_FOR_CLOSE -> waitForClose(input, settings);
+			case POST_CLOSE_DELAY -> waitAfterClose(input, settings);
 		};
 	}
 
 	private Action monitor(Input input, AutoSellSettings settings) {
 		if (!input.inventoryFull()) {
 			armed = true;
+			retriesUsed = 0;
 			return Action.NONE;
 		}
 
 		if (armed && input.normalGameplay()) {
 			armed = false;
-			screenOpenRetriesRemaining = settings.maxScreenOpenRetries();
 			startWaitingForScreen(settings);
 			return Action.SEND_SELL_COMMAND;
 		}
@@ -107,15 +121,7 @@ public final class AutoSellStateMachine {
 
 		ticksRemaining--;
 		if (ticksRemaining <= 0) {
-			if (screenOpenRetriesRemaining > 0) {
-				screenOpenRetriesRemaining--;
-				phase = Phase.WAITING_TO_RETRY;
-				ticksRemaining = settings.screenRetryDelayTicks();
-				return Action.SCREEN_RETRY_SCHEDULED;
-			}
-
-			phase = Phase.MONITORING;
-			return Action.SCREEN_TIMEOUT;
+			return scheduleRetry(Action.SCREEN_RETRY_SCHEDULED, settings);
 		}
 
 		return Action.NONE;
@@ -127,6 +133,7 @@ public final class AutoSellStateMachine {
 		}
 
 		if (!input.inventoryFull()) {
+			retriesUsed = 0;
 			armed = true;
 			phase = Phase.MONITORING;
 			return Action.NONE;
@@ -146,8 +153,7 @@ public final class AutoSellStateMachine {
 
 	private Action transfer(Input input, AutoSellSettings settings) {
 		if (!input.matchingSellScreen()) {
-			finishInterruptedTransfer(input);
-			return Action.TRANSFER_INTERRUPTED;
+			return scheduleRetry(Action.TRANSFER_RETRY_SCHEDULED, settings);
 		}
 
 		if (ticksRemaining > 0) {
@@ -156,7 +162,8 @@ public final class AutoSellStateMachine {
 		}
 
 		if (input.hasQueuedSlot()) {
-			ticksRemaining = settings.clickDelayTicks() - 1;
+			phase = Phase.WAITING_FOR_CLICK_ACK;
+			ticksRemaining = settings.clickAckTimeoutTicks();
 			return Action.MOVE_NEXT_SLOT;
 		}
 
@@ -165,19 +172,39 @@ public final class AutoSellStateMachine {
 		return Action.NONE;
 	}
 
-	private Action waitToClose(Input input) {
+	private Action waitForClickAcknowledgement(Input input, AutoSellSettings settings) {
 		if (!input.matchingSellScreen()) {
-			finishInterruptedTransfer(input);
-			return Action.TRANSFER_INTERRUPTED;
+			return scheduleRetry(Action.TRANSFER_RETRY_SCHEDULED, settings);
+		}
+
+		if (input.clickAcknowledged()) {
+			phase = Phase.TRANSFERRING;
+			ticksRemaining = settings.clickDelayTicks() - 1;
+			return Action.CLICK_ACKNOWLEDGED;
 		}
 
 		ticksRemaining--;
 		if (ticksRemaining <= 0) {
-			if (input.transferSucceeded()) {
-				startWaitingForClose();
-			} else {
-				phase = Phase.MONITORING;
+			if (!claimRetry(settings)) {
+				return Action.AUTO_DISABLED;
 			}
+
+			ticksRemaining = settings.clickAckTimeoutTicks();
+			return Action.RETRY_PENDING_SLOT;
+		}
+
+		return Action.NONE;
+	}
+
+	private Action waitToClose(Input input, AutoSellSettings settings) {
+		if (!input.matchingSellScreen()) {
+			return scheduleRetry(Action.TRANSFER_RETRY_SCHEDULED, settings);
+		}
+
+		ticksRemaining--;
+		if (ticksRemaining <= 0) {
+			closeSucceeded = input.transferSucceeded();
+			phase = Phase.WAITING_FOR_CLOSE;
 			return Action.CLOSE_SCREEN;
 		}
 
@@ -189,9 +216,33 @@ public final class AutoSellStateMachine {
 			return Action.NONE;
 		}
 
-		armed = true;
-		phase = Phase.MONITORING;
-		return monitor(input, settings);
+		if (!closeSucceeded) {
+			return scheduleRetry(Action.TRANSFER_RETRY_SCHEDULED, settings);
+		}
+
+		retriesUsed = 0;
+		phase = Phase.POST_CLOSE_DELAY;
+		ticksRemaining = settings.postCloseDelayTicks();
+		return Action.NONE;
+	}
+
+	private Action waitAfterClose(Input input, AutoSellSettings settings) {
+		if (input.matchingSellScreen()) {
+			return beginTransfer();
+		}
+
+		if (!input.normalGameplay()) {
+			return Action.NONE;
+		}
+
+		ticksRemaining--;
+		if (ticksRemaining <= 0) {
+			armed = true;
+			phase = Phase.MONITORING;
+			return monitor(input, settings);
+		}
+
+		return Action.NONE;
 	}
 
 	private Action beginTransfer() {
@@ -205,16 +256,31 @@ public final class AutoSellStateMachine {
 		ticksRemaining = settings.screenTimeoutTicks();
 	}
 
-	private void startWaitingForClose() {
+	private Action scheduleRetry(Action action, AutoSellSettings settings) {
+		if (!claimRetry(settings)) {
+			return Action.AUTO_DISABLED;
+		}
+
 		armed = false;
-		phase = Phase.WAITING_FOR_CLOSE;
+		phase = Phase.WAITING_TO_RETRY;
+		ticksRemaining = settings.retryDelayTicks();
+		return action;
 	}
 
-	private void finishInterruptedTransfer(Input input) {
-		if (input.transferSucceeded()) {
-			startWaitingForClose();
-		} else {
-			phase = Phase.MONITORING;
+	private boolean claimRetry(AutoSellSettings settings) {
+		if (retriesUsed >= settings.maxRetries()) {
+			disableAutomatically();
+			return false;
 		}
+
+		retriesUsed++;
+		return true;
+	}
+
+	private void disableAutomatically() {
+		enabled = false;
+		armed = false;
+		phase = Phase.DISABLED;
+		ticksRemaining = 0;
 	}
 }

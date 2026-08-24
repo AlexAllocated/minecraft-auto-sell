@@ -3,8 +3,9 @@
   "key.autosell.toggle": "Automatischen Verkauf umschalten",
   "message.autosell.enabled": "Automatischer Verkauf aktiviert",
   "message.autosell.disabled": "Automatischer Verkauf deaktiviert",
-  "message.autosell.timeout": "Automatischer Verkauf: Verkaufsfenster wurde nicht rechtzeitig geöffnet",
-  "message.autosell.retry_scheduled": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; erneuter Versuch folgt gleich",
-  "message.autosell.interrupted": "Automatischer Verkauf: Übertragung unterbrochen; das aktuelle Fenster wurde nicht verändert",
-  "message.autosell.no_progress": "Automatischer Verkauf: Kein Inventarplatz wurde frei; kein automatischer Neuversuch"
+  "message.autosell.screen_retry": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; Versuch %s/%s folgt",
+  "message.autosell.transfer_retry": "Automatischer Verkauf: Übertragung nicht abgeschlossen; Versuch %s/%s folgt",
+  "message.autosell.click_retry": "Automatischer Verkauf: Server hat eine Verschiebung nicht bestätigt; erneuter Versuch (%s/%s)",
+  "message.autosell.auto_disabled": "Wiederherstellungsgrenze erreicht (%s Versuche); zum erneuten Aktivieren die Umschalttaste drücken",
+  "message.autosell.no_progress": "Automatischer Verkauf: Keine Gegenstände verschoben; Verkaufsfenster wird geschlossen"
 }

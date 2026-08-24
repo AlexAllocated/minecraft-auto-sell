@@ -3,14 +3,16 @@ package dev.alexallocated.autosell;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.AUTO_DISABLED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BEGIN_TRANSFER;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.CLICK_ACKNOWLEDGED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.CLOSE_SCREEN;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.MOVE_NEXT_SLOT;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.NONE;
-import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SCREEN_TIMEOUT;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.RETRY_PENDING_SLOT;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SCREEN_RETRY_SCHEDULED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND;
-import static dev.alexallocated.autosell.AutoSellStateMachine.Action.TRANSFER_INTERRUPTED;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.TRANSFER_RETRY_SCHEDULED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -40,115 +42,153 @@ class AutoSellStateMachineTest {
 	}
 
 	@Test
-	void matchingScreenStartsTransferAndSpacesClicks() {
-		startWaitingForScreen();
-		assertEquals(BEGIN_TRANSFER, machine.tick(input(true, false, true, true, false), SETTINGS));
+	void waitsForServerAcknowledgementBeforeMovingAnotherSlot() {
+		startTransfer(SETTINGS);
+
 		assertEquals(MOVE_NEXT_SLOT, machine.tick(input(true, false, true, true, true), SETTINGS));
+		assertEquals(AutoSellStateMachine.Phase.WAITING_FOR_CLICK_ACK, machine.phase());
+		assertEquals(NONE, machine.tick(input(true, false, true, true, true, false, false), SETTINGS));
+		assertEquals(CLICK_ACKNOWLEDGED, machine.tick(input(true, false, true, true, true), SETTINGS));
 		assertEquals(NONE, machine.tick(input(true, false, true, true, true), SETTINGS));
 		assertEquals(NONE, machine.tick(input(true, false, true, true, true), SETTINGS));
 		assertEquals(MOVE_NEXT_SLOT, machine.tick(input(true, false, true, true, true), SETTINGS));
+	}
+
+	@Test
+	void retriesAnUnacknowledgedClick() {
+		AutoSellSettings settings = settings(100, 1, 2, 10, 10, 3, 2);
+		startTransfer(settings);
+		machine.tick(input(true, false, true, true, true), settings);
+
+		assertEquals(NONE, machine.tick(input(true, false, true, true, true, false, false), settings));
+		assertEquals(RETRY_PENDING_SLOT, machine.tick(input(true, false, true, true, true, false, false), settings));
+		assertEquals(1, machine.retriesUsed());
+		assertEquals(CLICK_ACKNOWLEDGED, machine.tick(input(true, false, true, true, true), settings));
+	}
+
+	@Test
+	void repeatedUnacknowledgedClicksDisableAutomation() {
+		AutoSellSettings settings = settings(100, 1, 2, 10, 10, 3, 1);
+		startTransfer(settings);
+		machine.tick(input(true, false, true, true, true), settings);
+
+		machine.tick(input(true, false, true, true, true, false, false), settings);
+		assertEquals(RETRY_PENDING_SLOT, machine.tick(input(true, false, true, true, true, false, false), settings));
+		machine.tick(input(true, false, true, true, true, false, false), settings);
+		assertEquals(AUTO_DISABLED, machine.tick(input(true, false, true, true, true, false, false), settings));
+		assertFalse(machine.isEnabled());
+		assertEquals(AutoSellStateMachine.Phase.DISABLED, machine.phase());
 	}
 
 	@Test
 	void waitsConfiguredDelayBeforeClosing() {
-		AutoSellSettings shortDelay = settings(100, 2, 60, 1);
-		startWaitingForScreen();
-		machine.tick(input(true, false, true, true, false), shortDelay);
+		AutoSellSettings settings = settings(100, 1, 100, 2, 10, 60, 5);
+		startTransfer(settings);
 
-		assertEquals(NONE, machine.tick(input(true, false, true, true, false), shortDelay));
-		assertEquals(NONE, machine.tick(input(true, false, true, true, false), shortDelay));
-		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false), shortDelay));
+		assertEquals(NONE, machine.tick(input(true, false, true, true, false), settings));
+		assertEquals(NONE, machine.tick(input(true, false, true, true, false), settings));
+		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false, true), settings));
 	}
 
 	@Test
-	void successfulTransferStartsNextCycleAsSoonAsScreenCloses() {
-		AutoSellSettings shortDelay = settings(100, 1, 60, 1);
-		startWaitingForScreen();
-		machine.tick(input(true, false, true, true, false), shortDelay);
-		machine.tick(input(true, false, true, true, false), shortDelay);
+	void successfulSaleResumesAfterCloseIsConfirmedAndShortSettleDelayPasses() {
+		AutoSellSettings settings = settings(100, 1, 100, 1, 2, 60, 5);
+		startTransfer(settings);
+		machine.tick(input(true, false, true, true, false), settings);
 
-		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false, true), shortDelay));
+		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false, true), settings));
 		assertEquals(AutoSellStateMachine.Phase.WAITING_FOR_CLOSE, machine.phase());
-		assertEquals(NONE, machine.tick(input(true, false, true, true, false), shortDelay));
-		assertEquals(NONE, machine.tick(input(true, false, true, false, false), shortDelay));
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), shortDelay));
+		assertEquals(NONE, machine.tick(input(true, false, true, true, false), settings));
+		assertEquals(NONE, machine.tick(input(true, false, true, false, false), settings));
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
 	}
 
 	@Test
-	void unsuccessfulTransferStillRequiresAnEmptySlotBeforeRetrying() {
-		AutoSellSettings shortDelay = settings(100, 1, 60, 1);
-		startWaitingForScreen();
-		machine.tick(input(true, false, true, true, false), shortDelay);
-		machine.tick(input(true, false, true, true, false), shortDelay);
+	void saleWithNoProgressClosesThenRetries() {
+		AutoSellSettings settings = settings(100, 1, 100, 1, 2, 2, 2);
+		startTransfer(settings);
+		machine.tick(input(true, false, true, true, false), settings);
+		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false, false), settings));
 
-		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false, false), shortDelay));
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), shortDelay));
-
-		machine.tick(input(true, true, false, false, false), shortDelay);
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), shortDelay));
+		assertEquals(TRANSFER_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(1, machine.retriesUsed());
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
 	}
 
 	@Test
-	void timesOutAtConfiguredLimitAndDoesNotSpamRetry() {
-		AutoSellSettings shortTimeout = settings(2, 10, 2, 0);
+	void interruptedTransferSchedulesRetryAndLeavesOtherScreenAlone() {
+		AutoSellSettings settings = settings(100, 1, 100, 1, 2, 1, 2);
+		startTransfer(settings);
+
+		assertEquals(TRANSFER_RETRY_SCHEDULED, machine.tick(input(true, false, true, false, true), settings));
+		assertEquals(NONE, machine.tick(input(true, false, true, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
+	}
+
+	@Test
+	void repeatedScreenFailuresDisableAutomationAfterConfiguredRetries() {
+		AutoSellSettings settings = settings(2, 1, 100, 1, 2, 1, 2);
 		machine.toggle();
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), shortTimeout));
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), shortTimeout));
-		assertEquals(SCREEN_TIMEOUT, machine.tick(input(true, true, true, false, false), shortTimeout));
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), shortTimeout));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
 
-		machine.tick(input(true, true, false, false, false), shortTimeout);
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), shortTimeout));
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
+
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
+
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(AUTO_DISABLED, machine.tick(input(true, true, true, false, false), settings));
+		assertFalse(machine.isEnabled());
+		assertTrue(machine.toggle());
+		assertEquals(0, machine.retriesUsed());
 	}
 
 	@Test
-	void retriesOnceAfterConfiguredDelayThenStops() {
-		AutoSellSettings retrySettings = settings(2, 10, 3, 1);
+	void successfulSaleResetsRecoveryCounter() {
+		AutoSellSettings settings = settings(2, 1, 100, 1, 1, 3, 2);
 		machine.toggle();
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), retrySettings));
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), retrySettings));
-		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), retrySettings));
+		machine.tick(input(true, true, true, false, false), settings);
+		machine.tick(input(true, true, true, false, false), settings);
+		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(1, machine.retriesUsed());
 
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), retrySettings));
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), retrySettings));
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), retrySettings));
-
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), retrySettings));
-		assertEquals(SCREEN_TIMEOUT, machine.tick(input(true, true, true, false, false), retrySettings));
-		assertEquals(NONE, machine.tick(input(true, true, true, false, false), retrySettings));
+		assertEquals(BEGIN_TRANSFER, machine.tick(input(true, false, true, true, false), settings));
+		machine.tick(input(true, false, true, true, false), settings);
+		assertEquals(CLOSE_SCREEN, machine.tick(input(true, false, true, true, false, true), settings));
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(0, machine.retriesUsed());
 	}
 
 	@Test
-	void acceptsLateScreenWhileWaitingToRetry() {
-		AutoSellSettings retrySettings = settings(2, 10, 3, 1);
+	void lateScreenIsAcceptedDuringRetryDelay() {
+		AutoSellSettings settings = settings(2, 1, 100, 1, 2, 3, 2);
 		machine.toggle();
-		machine.tick(input(true, true, true, false, false), retrySettings);
-		machine.tick(input(true, true, true, false, false), retrySettings);
-		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), retrySettings));
+		machine.tick(input(true, true, true, false, false), settings);
+		machine.tick(input(true, true, true, false, false), settings);
+		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), settings));
 
-		assertEquals(BEGIN_TRANSFER, machine.tick(input(true, false, true, true, false), retrySettings));
+		assertEquals(BEGIN_TRANSFER, machine.tick(input(true, false, true, true, false), settings));
 		assertEquals(AutoSellStateMachine.Phase.TRANSFERRING, machine.phase());
 	}
 
 	@Test
-	void waitsForNormalGameplayBeforeSendingScheduledRetry() {
-		AutoSellSettings retrySettings = settings(2, 10, 1, 1);
+	void emptyInventorySlotCancelsRetryAndResetsFailureCount() {
+		AutoSellSettings settings = settings(2, 1, 100, 1, 2, 3, 2);
 		machine.toggle();
-		machine.tick(input(true, true, true, false, false), retrySettings);
-		machine.tick(input(true, true, true, false, false), retrySettings);
-		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(input(true, true, true, false, false), retrySettings));
+		machine.tick(input(true, true, true, false, false), settings);
+		machine.tick(input(true, true, true, false, false), settings);
+		machine.tick(input(true, true, true, false, false), settings);
+		assertEquals(1, machine.retriesUsed());
 
-		assertEquals(NONE, machine.tick(input(true, false, true, false, false), retrySettings));
-		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), retrySettings));
-	}
-
-	@Test
-	void changedScreenInterruptsTransferWithoutClosingIt() {
-		startWaitingForScreen();
-		machine.tick(input(true, false, true, true, false), SETTINGS);
-
-		assertEquals(TRANSFER_INTERRUPTED, machine.tick(input(true, false, true, false, true), SETTINGS));
-		assertEquals(AutoSellStateMachine.Phase.MONITORING, machine.phase());
+		assertEquals(NONE, machine.tick(input(true, true, false, false, false), settings));
+		assertEquals(0, machine.retriesUsed());
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
 	}
 
 	@Test
@@ -162,31 +202,36 @@ class AutoSellStateMachineTest {
 
 	@Test
 	void togglingOffDuringTransferDoesNotRequestAClosingAction() {
-		startWaitingForScreen();
-		machine.tick(input(true, false, true, true, false), SETTINGS);
+		startTransfer(SETTINGS);
 
 		assertFalse(machine.toggle());
 		assertEquals(NONE, machine.tick(input(true, false, true, true, false), SETTINGS));
 	}
 
-	private void startWaitingForScreen() {
+	private void startTransfer(AutoSellSettings settings) {
 		machine.toggle();
-		machine.tick(input(true, true, true, false, false), SETTINGS);
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(BEGIN_TRANSFER, machine.tick(input(true, false, true, true, false), settings));
 	}
 
 	private AutoSellSettings settings(
 			int screenTimeoutTicks,
+			int clickDelayTicks,
+			int clickAckTimeoutTicks,
 			int closeDelayTicks,
-			int screenRetryDelayTicks,
-			int maxScreenOpenRetries
+			int postCloseDelayTicks,
+			int retryDelayTicks,
+			int maxRetries
 	) {
 		return new AutoSellSettings(
 				"Items verkaufen",
 				screenTimeoutTicks,
-				3,
+				clickDelayTicks,
+				clickAckTimeoutTicks,
 				closeDelayTicks,
-				screenRetryDelayTicks,
-				maxScreenOpenRetries
+				postCloseDelayTicks,
+				retryDelayTicks,
+				maxRetries
 		);
 	}
 
@@ -203,7 +248,8 @@ class AutoSellStateMachineTest {
 				inventoryFull,
 				matchingScreen,
 				hasQueuedSlot,
-				false
+				false,
+				true
 		);
 	}
 
@@ -215,13 +261,34 @@ class AutoSellStateMachineTest {
 			boolean hasQueuedSlot,
 			boolean transferSucceeded
 	) {
+		return input(
+				inWorld,
+				normalGameplay,
+				inventoryFull,
+				matchingScreen,
+				hasQueuedSlot,
+				transferSucceeded,
+				true
+		);
+	}
+
+	private AutoSellStateMachine.Input input(
+			boolean inWorld,
+			boolean normalGameplay,
+			boolean inventoryFull,
+			boolean matchingScreen,
+			boolean hasQueuedSlot,
+			boolean transferSucceeded,
+			boolean clickAcknowledged
+	) {
 		return new AutoSellStateMachine.Input(
 				inWorld,
 				normalGameplay,
 				inventoryFull,
 				matchingScreen,
 				hasQueuedSlot,
-				transferSucceeded
+				transferSucceeded,
+				clickAcknowledged
 		);
 	}
 }

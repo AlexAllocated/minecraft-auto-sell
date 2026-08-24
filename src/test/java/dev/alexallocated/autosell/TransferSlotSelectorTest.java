@@ -34,11 +34,29 @@ class TransferSlotSelectorTest {
 
 		slots.add(new TransferSlotSelector.SlotView(72, true, 40, true));
 
-		List<Integer> selected = TransferSlotSelector.selectMainInventorySlots(slots);
+		List<Integer> selected = TransferSlotSelector.selectMainInventorySlots(slots, 36);
 
 		assertEquals(35, selected.size());
 		assertFalse(selected.contains(35), "the container's confirmation button must not be clicked");
 		assertFalse(selected.contains(46), "empty player slots must not be clicked");
 		assertFalse(selected.contains(72), "equipment and offhand slots must not be clicked");
+	}
+
+	@Test
+	void limitsTransfersToAvailableSellSlots() {
+		List<TransferSlotSelector.SlotView> slots = new ArrayList<>();
+		for (int inventorySlot = 0; inventorySlot < 36; inventorySlot++) {
+			slots.add(new TransferSlotSelector.SlotView(
+					36 + inventorySlot,
+					true,
+					inventorySlot,
+					true
+			));
+		}
+
+		List<Integer> selected = TransferSlotSelector.selectMainInventorySlots(slots, 35);
+
+		assertEquals(35, selected.size());
+		assertFalse(selected.contains(71), "one player slot must remain when the sell menu has only 35 spaces");
 	}
 }
