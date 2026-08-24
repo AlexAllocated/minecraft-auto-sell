@@ -74,6 +74,7 @@ final class AutoSellController {
 			case MOVE_NEXT_SLOT -> moveNextSlot(client, player);
 			case CLOSE_SCREEN -> closeSellScreen(client, player);
 			case SCREEN_TIMEOUT -> notify(player, "message.autosell.timeout");
+			case SCREEN_RETRY_SCHEDULED -> notify(player, "message.autosell.retry_scheduled");
 			case TRANSFER_INTERRUPTED -> {
 				clearTransferTracking();
 				notify(player, "message.autosell.interrupted");

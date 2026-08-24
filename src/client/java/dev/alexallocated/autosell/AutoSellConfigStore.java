@@ -30,7 +30,10 @@ final class AutoSellConfigStore {
 							data.windowTitle,
 							data.screenTimeoutTicks,
 							data.clickDelayTicks,
-							data.closeDelayTicks
+							data.closeDelayTicks,
+							data.postSaleDelayTicks,
+							data.screenRetryDelayTicks,
+							data.maxScreenOpenRetries
 					);
 				}
 			} catch (IOException | JsonParseException exception) {
@@ -56,6 +59,9 @@ final class AutoSellConfigStore {
 		private int screenTimeoutTicks = AutoSellSettings.DEFAULT_SCREEN_TIMEOUT_TICKS;
 		private int clickDelayTicks = AutoSellSettings.DEFAULT_CLICK_DELAY_TICKS;
 		private int closeDelayTicks = AutoSellSettings.DEFAULT_CLOSE_DELAY_TICKS;
+		private int postSaleDelayTicks = AutoSellSettings.DEFAULT_POST_SALE_DELAY_TICKS;
+		private int screenRetryDelayTicks = AutoSellSettings.DEFAULT_SCREEN_RETRY_DELAY_TICKS;
+		private int maxScreenOpenRetries = AutoSellSettings.DEFAULT_MAX_SCREEN_OPEN_RETRIES;
 
 		private static ConfigData from(AutoSellSettings settings) {
 			ConfigData data = new ConfigData();
@@ -63,6 +69,9 @@ final class AutoSellConfigStore {
 			data.screenTimeoutTicks = settings.screenTimeoutTicks();
 			data.clickDelayTicks = settings.clickDelayTicks();
 			data.closeDelayTicks = settings.closeDelayTicks();
+			data.postSaleDelayTicks = settings.postSaleDelayTicks();
+			data.screenRetryDelayTicks = settings.screenRetryDelayTicks();
+			data.maxScreenOpenRetries = settings.maxScreenOpenRetries();
 			return data;
 		}
 	}

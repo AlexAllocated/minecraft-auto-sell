@@ -5,8 +5,10 @@ public final class AutoSellStateMachine {
 		DISABLED,
 		MONITORING,
 		WAITING_FOR_SCREEN,
+		WAITING_TO_RETRY,
 		TRANSFERRING,
-		CLOSE_DELAY
+		CLOSE_DELAY,
+		POST_SALE_DELAY
 	}
 
 	public enum Action {
@@ -16,6 +18,7 @@ public final class AutoSellStateMachine {
 		MOVE_NEXT_SLOT,
 		CLOSE_SCREEN,
 		SCREEN_TIMEOUT,
+		SCREEN_RETRY_SCHEDULED,
 		TRANSFER_INTERRUPTED
 	}
 
@@ -33,12 +36,14 @@ public final class AutoSellStateMachine {
 	private boolean armed;
 	private Phase phase = Phase.DISABLED;
 	private int ticksRemaining;
+	private int screenOpenRetriesRemaining;
 
 	public boolean toggle() {
 		enabled = !enabled;
 		armed = enabled;
 		phase = enabled ? Phase.MONITORING : Phase.DISABLED;
 		ticksRemaining = 0;
+		screenOpenRetriesRemaining = 0;
 		return enabled;
 	}
 
@@ -47,6 +52,7 @@ public final class AutoSellStateMachine {
 		armed = false;
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
+		screenOpenRetriesRemaining = 0;
 	}
 
 	public boolean isEnabled() {
@@ -70,9 +76,11 @@ public final class AutoSellStateMachine {
 		return switch (phase) {
 			case DISABLED -> Action.NONE;
 			case MONITORING -> monitor(input, settings);
-			case WAITING_FOR_SCREEN -> waitForScreen(input);
+			case WAITING_FOR_SCREEN -> waitForScreen(input, settings);
+			case WAITING_TO_RETRY -> waitToRetry(input, settings);
 			case TRANSFERRING -> transfer(input, settings);
-			case CLOSE_DELAY -> waitToClose(input);
+			case CLOSE_DELAY -> waitToClose(input, settings);
+			case POST_SALE_DELAY -> waitAfterSale();
 		};
 	}
 
@@ -84,23 +92,28 @@ public final class AutoSellStateMachine {
 
 		if (armed && input.normalGameplay()) {
 			armed = false;
-			phase = Phase.WAITING_FOR_SCREEN;
-			ticksRemaining = settings.screenTimeoutTicks();
+			screenOpenRetriesRemaining = settings.maxScreenOpenRetries();
+			startWaitingForScreen(settings);
 			return Action.SEND_SELL_COMMAND;
 		}
 
 		return Action.NONE;
 	}
 
-	private Action waitForScreen(Input input) {
+	private Action waitForScreen(Input input, AutoSellSettings settings) {
 		if (input.matchingSellScreen()) {
-			phase = Phase.TRANSFERRING;
-			ticksRemaining = 0;
-			return Action.BEGIN_TRANSFER;
+			return beginTransfer();
 		}
 
 		ticksRemaining--;
 		if (ticksRemaining <= 0) {
+			if (screenOpenRetriesRemaining > 0) {
+				screenOpenRetriesRemaining--;
+				phase = Phase.WAITING_TO_RETRY;
+				ticksRemaining = settings.screenRetryDelayTicks();
+				return Action.SCREEN_RETRY_SCHEDULED;
+			}
+
 			phase = Phase.MONITORING;
 			return Action.SCREEN_TIMEOUT;
 		}
@@ -108,10 +121,32 @@ public final class AutoSellStateMachine {
 		return Action.NONE;
 	}
 
+	private Action waitToRetry(Input input, AutoSellSettings settings) {
+		if (input.matchingSellScreen()) {
+			return beginTransfer();
+		}
+
+		if (!input.inventoryFull()) {
+			armed = true;
+			phase = Phase.MONITORING;
+			return Action.NONE;
+		}
+
+		if (ticksRemaining > 0) {
+			ticksRemaining--;
+		}
+
+		if (ticksRemaining <= 0 && input.normalGameplay()) {
+			startWaitingForScreen(settings);
+			return Action.SEND_SELL_COMMAND;
+		}
+
+		return Action.NONE;
+	}
+
 	private Action transfer(Input input, AutoSellSettings settings) {
 		if (!input.matchingSellScreen()) {
-			armed = input.transferSucceeded();
-			phase = Phase.MONITORING;
+			finishInterruptedTransfer(input, settings);
 			return Action.TRANSFER_INTERRUPTED;
 		}
 
@@ -130,20 +165,56 @@ public final class AutoSellStateMachine {
 		return Action.NONE;
 	}
 
-	private Action waitToClose(Input input) {
+	private Action waitToClose(Input input, AutoSellSettings settings) {
 		if (!input.matchingSellScreen()) {
-			armed = input.transferSucceeded();
-			phase = Phase.MONITORING;
+			finishInterruptedTransfer(input, settings);
 			return Action.TRANSFER_INTERRUPTED;
 		}
 
 		ticksRemaining--;
 		if (ticksRemaining <= 0) {
-			armed = input.transferSucceeded();
-			phase = Phase.MONITORING;
+			if (input.transferSucceeded()) {
+				startPostSaleDelay(settings);
+			} else {
+				phase = Phase.MONITORING;
+			}
 			return Action.CLOSE_SCREEN;
 		}
 
 		return Action.NONE;
+	}
+
+	private Action waitAfterSale() {
+		ticksRemaining--;
+		if (ticksRemaining <= 0) {
+			armed = true;
+			phase = Phase.MONITORING;
+		}
+		return Action.NONE;
+	}
+
+	private Action beginTransfer() {
+		phase = Phase.TRANSFERRING;
+		ticksRemaining = 0;
+		return Action.BEGIN_TRANSFER;
+	}
+
+	private void startWaitingForScreen(AutoSellSettings settings) {
+		phase = Phase.WAITING_FOR_SCREEN;
+		ticksRemaining = settings.screenTimeoutTicks();
+	}
+
+	private void startPostSaleDelay(AutoSellSettings settings) {
+		armed = false;
+		phase = Phase.POST_SALE_DELAY;
+		ticksRemaining = settings.postSaleDelayTicks();
+	}
+
+	private void finishInterruptedTransfer(Input input, AutoSellSettings settings) {
+		if (input.transferSucceeded()) {
+			startPostSaleDelay(settings);
+		} else {
+			phase = Phase.MONITORING;
+		}
 	}
 }
