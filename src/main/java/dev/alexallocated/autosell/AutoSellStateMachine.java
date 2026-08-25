@@ -16,6 +16,7 @@ public final class AutoSellStateMachine {
 	public enum Action {
 		NONE,
 		SEND_SELL_COMMAND,
+		SEND_SELL_COMMAND_FOR_RESYNC,
 		BEGIN_TRANSFER,
 		MOVE_NEXT_SLOT,
 		CLICK_ACKNOWLEDGED,
@@ -30,6 +31,7 @@ public final class AutoSellStateMachine {
 			boolean inWorld,
 			boolean normalGameplay,
 			boolean inventoryFull,
+			int occupiedInventorySlots,
 			boolean matchingSellScreen,
 			boolean hasQueuedSlot,
 			boolean transferSucceeded,
@@ -43,6 +45,7 @@ public final class AutoSellStateMachine {
 	private Phase phase = Phase.DISABLED;
 	private int ticksRemaining;
 	private int retriesUsed;
+	private int nearFullTicks;
 
 	public boolean toggle() {
 		enabled = !enabled;
@@ -51,6 +54,7 @@ public final class AutoSellStateMachine {
 		phase = enabled ? Phase.MONITORING : Phase.DISABLED;
 		ticksRemaining = 0;
 		retriesUsed = 0;
+		nearFullTicks = 0;
 		return enabled;
 	}
 
@@ -61,6 +65,7 @@ public final class AutoSellStateMachine {
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
 		retriesUsed = 0;
+		nearFullTicks = 0;
 	}
 
 	public boolean isEnabled() {
@@ -99,16 +104,36 @@ public final class AutoSellStateMachine {
 	}
 
 	private Action monitor(Input input, AutoSellSettings settings) {
-		if (!input.inventoryFull()) {
-			armed = true;
-			retriesUsed = 0;
+		if (input.inventoryFull()) {
+			nearFullTicks = 0;
+			if (armed && input.normalGameplay()) {
+				armed = false;
+				startWaitingForScreen(settings);
+				return Action.SEND_SELL_COMMAND;
+			}
+
 			return Action.NONE;
 		}
 
-		if (armed && input.normalGameplay()) {
+		if (!isNearFull(input)) {
+			armed = true;
+			retriesUsed = 0;
+			nearFullTicks = 0;
+			return Action.NONE;
+		}
+
+		armed = true;
+		retriesUsed = 0;
+		if (!input.normalGameplay()) {
+			return Action.NONE;
+		}
+
+		nearFullTicks++;
+		if (nearFullTicks >= settings.nearFullResyncTicks()) {
 			armed = false;
+			nearFullTicks = 0;
 			startWaitingForScreen(settings);
-			return Action.SEND_SELL_COMMAND;
+			return Action.SEND_SELL_COMMAND_FOR_RESYNC;
 		}
 
 		return Action.NONE;
@@ -132,9 +157,10 @@ public final class AutoSellStateMachine {
 			return beginTransfer();
 		}
 
-		if (!input.inventoryFull()) {
+		if (!input.inventoryFull() && !isNearFull(input)) {
 			retriesUsed = 0;
 			armed = true;
+			nearFullTicks = 0;
 			phase = Phase.MONITORING;
 			return Action.NONE;
 		}
@@ -282,5 +308,10 @@ public final class AutoSellStateMachine {
 		armed = false;
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
+		nearFullTicks = 0;
+	}
+
+	private boolean isNearFull(Input input) {
+		return input.occupiedInventorySlots() == InventoryOccupancy.MAIN_INVENTORY_SIZE - 1;
 	}
 }

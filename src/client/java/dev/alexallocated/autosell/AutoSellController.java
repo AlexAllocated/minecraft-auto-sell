@@ -51,7 +51,9 @@ final class AutoSellController {
 		LocalPlayer player = client.player;
 		boolean inWorld = player != null && client.level != null;
 		boolean matchingScreen = inWorld && isMatchingSellScreen(client);
-		boolean inventoryFull = inWorld && isMainInventoryFull(player);
+		List<Boolean> occupiedSlots = inWorld ? mainInventoryOccupancy(player) : List.of();
+		boolean inventoryFull = InventoryOccupancy.isFull(occupiedSlots);
+		int occupiedInventorySlots = InventoryOccupancy.countOccupied(occupiedSlots);
 		if (matchingScreen) {
 			observeContainerProgress(player);
 		}
@@ -62,6 +64,7 @@ final class AutoSellController {
 						&& client.gui.screen() == null
 						&& player.containerMenu == player.inventoryMenu,
 				inventoryFull,
+				occupiedInventorySlots,
 				matchingScreen,
 				!transferQueue.isEmpty(),
 				transferMadeProgress,
@@ -79,6 +82,11 @@ final class AutoSellController {
 			}
 			case SEND_SELL_COMMAND -> {
 				clearTransferTracking();
+				sendSellCommand(client);
+			}
+			case SEND_SELL_COMMAND_FOR_RESYNC -> {
+				clearTransferTracking();
+				notify(player, "message.autosell.near_full_resync");
 				sendSellCommand(client);
 			}
 			case BEGIN_TRANSFER -> beginTransfer(player);
@@ -116,11 +124,10 @@ final class AutoSellController {
 				&& settings.windowTitle().equals(screen.getTitle().getString());
 	}
 
-	private boolean isMainInventoryFull(LocalPlayer player) {
-		List<Boolean> occupied = player.getInventory().getNonEquipmentItems().stream()
+	private List<Boolean> mainInventoryOccupancy(LocalPlayer player) {
+		return player.getInventory().getNonEquipmentItems().stream()
 				.map(stack -> !stack.isEmpty())
 				.toList();
-		return InventoryOccupancy.isFull(occupied);
 	}
 
 	private void sendSellCommand(Minecraft client) {

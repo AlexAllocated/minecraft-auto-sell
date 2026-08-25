@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,5 +31,13 @@ class InventoryOccupancyTest {
 	@Test
 	void incompleteSlotDataIsNeverTreatedAsFull() {
 		assertFalse(InventoryOccupancy.isFull(Collections.nCopies(35, true)));
+	}
+
+	@Test
+	void countsOccupiedSlots() {
+		List<Boolean> slots = new ArrayList<>(Collections.nCopies(36, true));
+		slots.set(7, false);
+
+		assertEquals(35, InventoryOccupancy.countOccupied(slots));
 	}
 }

@@ -12,6 +12,7 @@ import static dev.alexallocated.autosell.AutoSellStateMachine.Action.NONE;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.RETRY_PENDING_SLOT;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SCREEN_RETRY_SCHEDULED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND_FOR_RESYNC;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.TRANSFER_RETRY_SCHEDULED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -49,9 +50,46 @@ class AutoSellStateMachineTest {
 		assertEquals(AutoSellStateMachine.Phase.WAITING_FOR_CLICK_ACK, machine.phase());
 		assertEquals(NONE, machine.tick(input(true, false, true, true, true, false, false), SETTINGS));
 		assertEquals(CLICK_ACKNOWLEDGED, machine.tick(input(true, false, true, true, true), SETTINGS));
-		assertEquals(NONE, machine.tick(input(true, false, true, true, true), SETTINGS));
-		assertEquals(NONE, machine.tick(input(true, false, true, true, true), SETTINGS));
 		assertEquals(MOVE_NEXT_SLOT, machine.tick(input(true, false, true, true, true), SETTINGS));
+	}
+
+	@Test
+	void nearFullInventoryTriggersServerResyncAfterConfiguredDwell() {
+		AutoSellSettings settings = settings(100, 3, 1, 100, 10, 10, 60, 5);
+		machine.toggle();
+
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND_FOR_RESYNC,
+				machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(AutoSellStateMachine.Phase.WAITING_FOR_SCREEN, machine.phase());
+	}
+
+	@Test
+	void nearFullDwellResetsWhenMoreThanOneSlotIsEmpty() {
+		AutoSellSettings settings = settings(100, 2, 1, 100, 10, 10, 60, 5);
+		machine.toggle();
+
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 34, false, false), settings));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND_FOR_RESYNC,
+				machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+	}
+
+	@Test
+	void nearFullScreenFailureKeepsItsBoundedRetry() {
+		AutoSellSettings settings = settings(2, 1, 1, 100, 10, 10, 2, 5);
+		machine.toggle();
+		assertEquals(SEND_SELL_COMMAND_FOR_RESYNC,
+				machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(SCREEN_RETRY_SCHEDULED,
+				machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND,
+				machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
 	}
 
 	@Test
@@ -223,9 +261,32 @@ class AutoSellStateMachineTest {
 			int retryDelayTicks,
 			int maxRetries
 	) {
+		return settings(
+				screenTimeoutTicks,
+				AutoSellSettings.DEFAULT_NEAR_FULL_RESYNC_TICKS,
+				clickDelayTicks,
+				clickAckTimeoutTicks,
+				closeDelayTicks,
+				postCloseDelayTicks,
+				retryDelayTicks,
+				maxRetries
+		);
+	}
+
+	private AutoSellSettings settings(
+			int screenTimeoutTicks,
+			int nearFullResyncTicks,
+			int clickDelayTicks,
+			int clickAckTimeoutTicks,
+			int closeDelayTicks,
+			int postCloseDelayTicks,
+			int retryDelayTicks,
+			int maxRetries
+	) {
 		return new AutoSellSettings(
 				"Items verkaufen",
 				screenTimeoutTicks,
+				nearFullResyncTicks,
 				clickDelayTicks,
 				clickAckTimeoutTicks,
 				closeDelayTicks,
@@ -285,10 +346,30 @@ class AutoSellStateMachineTest {
 				inWorld,
 				normalGameplay,
 				inventoryFull,
+				inventoryFull ? InventoryOccupancy.MAIN_INVENTORY_SIZE : 0,
 				matchingScreen,
 				hasQueuedSlot,
 				transferSucceeded,
 				clickAcknowledged
+		);
+	}
+
+	private AutoSellStateMachine.Input inputWithOccupied(
+			boolean inWorld,
+			boolean normalGameplay,
+			int occupiedInventorySlots,
+			boolean matchingScreen,
+			boolean hasQueuedSlot
+	) {
+		return new AutoSellStateMachine.Input(
+				inWorld,
+				normalGameplay,
+				occupiedInventorySlots == InventoryOccupancy.MAIN_INVENTORY_SIZE,
+				occupiedInventorySlots,
+				matchingScreen,
+				hasQueuedSlot,
+				false,
+				true
 		);
 	}
 }

@@ -29,7 +29,8 @@ final class AutoSellConfigStore {
 					settings = AutoSellSettings.sanitized(
 							data.windowTitle,
 							data.screenTimeoutTicks,
-							data.clickDelayTicks,
+							data.nearFullResyncTicks,
+							AutoSellConfigMigration.clickDelayTicks(data.configVersion, data.clickDelayTicks),
 							data.clickAckTimeoutTicks,
 							data.closeDelayTicks,
 							data.postCloseDelayTicks,
@@ -56,8 +57,10 @@ final class AutoSellConfigStore {
 	}
 
 	private static final class ConfigData {
+		private int configVersion;
 		private String windowTitle = AutoSellSettings.DEFAULT_WINDOW_TITLE;
 		private int screenTimeoutTicks = AutoSellSettings.DEFAULT_SCREEN_TIMEOUT_TICKS;
+		private int nearFullResyncTicks = AutoSellSettings.DEFAULT_NEAR_FULL_RESYNC_TICKS;
 		private int clickDelayTicks = AutoSellSettings.DEFAULT_CLICK_DELAY_TICKS;
 		private int clickAckTimeoutTicks = AutoSellSettings.DEFAULT_CLICK_ACK_TIMEOUT_TICKS;
 		private int closeDelayTicks = AutoSellSettings.DEFAULT_CLOSE_DELAY_TICKS;
@@ -67,8 +70,10 @@ final class AutoSellConfigStore {
 
 		private static ConfigData from(AutoSellSettings settings) {
 			ConfigData data = new ConfigData();
+			data.configVersion = AutoSellConfigMigration.CURRENT_VERSION;
 			data.windowTitle = settings.windowTitle();
 			data.screenTimeoutTicks = settings.screenTimeoutTicks();
+			data.nearFullResyncTicks = settings.nearFullResyncTicks();
 			data.clickDelayTicks = settings.clickDelayTicks();
 			data.clickAckTimeoutTicks = settings.clickAckTimeoutTicks();
 			data.closeDelayTicks = settings.closeDelayTicks();

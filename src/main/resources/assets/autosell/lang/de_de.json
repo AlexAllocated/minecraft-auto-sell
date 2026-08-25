@@ -3,6 +3,7 @@
   "key.autosell.toggle": "Automatischen Verkauf umschalten",
   "message.autosell.enabled": "Automatischer Verkauf aktiviert",
   "message.autosell.disabled": "Automatischer Verkauf deaktiviert",
+  "message.autosell.near_full_resync": "Automatischer Verkauf: Inventar blieb bei 35/36 belegten Plätzen; Aktualisierung durch das Verkaufsfenster",
   "message.autosell.screen_retry": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; Versuch %s/%s folgt",
   "message.autosell.transfer_retry": "Automatischer Verkauf: Übertragung nicht abgeschlossen; Versuch %s/%s folgt",
   "message.autosell.click_retry": "Automatischer Verkauf: Server hat eine Verschiebung nicht bestätigt; erneuter Versuch (%s/%s)",

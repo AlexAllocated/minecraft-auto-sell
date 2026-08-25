@@ -12,4 +12,8 @@ public final class InventoryOccupancy {
 		return occupiedSlots.size() == MAIN_INVENTORY_SIZE
 				&& occupiedSlots.stream().allMatch(Boolean.TRUE::equals);
 	}
+
+	public static int countOccupied(List<Boolean> occupiedSlots) {
+		return (int) occupiedSlots.stream().filter(Boolean.TRUE::equals).count();
+	}
 }

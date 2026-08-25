@@ -3,6 +3,7 @@
   "key.autosell.toggle": "Toggle Auto Sell",
   "message.autosell.enabled": "Auto Sell enabled",
   "message.autosell.disabled": "Auto Sell disabled",
+  "message.autosell.near_full_resync": "Auto Sell: inventory stayed at 35/36 occupied slots; refreshing it through the sell window",
   "message.autosell.screen_retry": "Auto Sell: sell window did not open; retry %s/%s scheduled",
   "message.autosell.transfer_retry": "Auto Sell: transfer did not complete; retry %s/%s scheduled",
   "message.autosell.click_retry": "Auto Sell: server did not acknowledge an item move; retrying (%s/%s)",

@@ -3,6 +3,7 @@ package dev.alexallocated.autosell;
 public record AutoSellSettings(
 		String windowTitle,
 		int screenTimeoutTicks,
+		int nearFullResyncTicks,
 		int clickDelayTicks,
 		int clickAckTimeoutTicks,
 		int closeDelayTicks,
@@ -12,7 +13,8 @@ public record AutoSellSettings(
 ) {
 	public static final String DEFAULT_WINDOW_TITLE = "Items verkaufen";
 	public static final int DEFAULT_SCREEN_TIMEOUT_TICKS = 100;
-	public static final int DEFAULT_CLICK_DELAY_TICKS = 3;
+	public static final int DEFAULT_NEAR_FULL_RESYNC_TICKS = 100;
+	public static final int DEFAULT_CLICK_DELAY_TICKS = 1;
 	public static final int DEFAULT_CLICK_ACK_TIMEOUT_TICKS = 100;
 	public static final int DEFAULT_CLOSE_DELAY_TICKS = 10;
 	public static final int DEFAULT_POST_CLOSE_DELAY_TICKS = 10;
@@ -23,6 +25,7 @@ public record AutoSellSettings(
 		return new AutoSellSettings(
 				DEFAULT_WINDOW_TITLE,
 				DEFAULT_SCREEN_TIMEOUT_TICKS,
+				DEFAULT_NEAR_FULL_RESYNC_TICKS,
 				DEFAULT_CLICK_DELAY_TICKS,
 				DEFAULT_CLICK_ACK_TIMEOUT_TICKS,
 				DEFAULT_CLOSE_DELAY_TICKS,
@@ -35,6 +38,7 @@ public record AutoSellSettings(
 	public static AutoSellSettings sanitized(
 			String windowTitle,
 			int screenTimeoutTicks,
+			int nearFullResyncTicks,
 			int clickDelayTicks,
 			int clickAckTimeoutTicks,
 			int closeDelayTicks,
@@ -45,6 +49,7 @@ public record AutoSellSettings(
 		return new AutoSellSettings(
 				windowTitle == null || windowTitle.isBlank() ? DEFAULT_WINDOW_TITLE : windowTitle,
 				screenTimeoutTicks > 0 ? screenTimeoutTicks : DEFAULT_SCREEN_TIMEOUT_TICKS,
+				nearFullResyncTicks > 0 ? nearFullResyncTicks : DEFAULT_NEAR_FULL_RESYNC_TICKS,
 				clickDelayTicks > 0 ? clickDelayTicks : DEFAULT_CLICK_DELAY_TICKS,
 				clickAckTimeoutTicks > 0 ? clickAckTimeoutTicks : DEFAULT_CLICK_ACK_TIMEOUT_TICKS,
 				closeDelayTicks > 0 ? closeDelayTicks : DEFAULT_CLOSE_DELAY_TICKS,
