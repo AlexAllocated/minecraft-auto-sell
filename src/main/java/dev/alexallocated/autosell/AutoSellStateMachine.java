@@ -80,6 +80,18 @@ public final class AutoSellStateMachine {
 		return retriesUsed;
 	}
 
+	public boolean isArmed() {
+		return armed;
+	}
+
+	public int ticksRemaining() {
+		return ticksRemaining;
+	}
+
+	public int nearFullTicks() {
+		return nearFullTicks;
+	}
+
 	public Action tick(Input input, AutoSellSettings settings) {
 		if (!enabled) {
 			return Action.NONE;

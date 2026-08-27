@@ -2,6 +2,7 @@ package dev.alexallocated.autosell;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -14,15 +15,25 @@ public final class AutoSellClient implements ClientModInitializer {
 	);
 
 	private KeyMapping toggleKey;
+	private KeyMapping diagnosticsKey;
 	private AutoSellController controller;
+	private AutoSellDebugLog debugLog;
 
 	@Override
 	public void onInitializeClient() {
-		controller = new AutoSellController(AutoSellConfigStore.load());
+		AutoSellSettings settings = AutoSellConfigStore.load();
+		debugLog = AutoSellDebugLog.create(settings);
+		controller = new AutoSellController(settings, debugLog);
 		toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.autosell.toggle",
 				InputConstants.Type.KEYSYM,
 				InputConstants.KEY_F6,
+				CATEGORY
+		));
+		diagnosticsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.autosell.capture_diagnostics",
+				InputConstants.Type.KEYSYM,
+				InputConstants.KEY_F7,
 				CATEGORY
 		));
 
@@ -30,9 +41,13 @@ public final class AutoSellClient implements ClientModInitializer {
 			while (toggleKey.consumeClick()) {
 				controller.toggle(client);
 			}
+			while (diagnosticsKey.consumeClick()) {
+				controller.captureDiagnostics(client);
+			}
 			controller.tick(client);
 		});
 
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> controller.reset());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> debugLog.close());
 	}
 }

@@ -1,12 +1,16 @@
 {
   "key.category.autosell.main": "Automatisch verkaufen",
   "key.autosell.toggle": "Automatischen Verkauf umschalten",
+  "key.autosell.capture_diagnostics": "Diagnose für automatischen Verkauf erfassen",
   "message.autosell.enabled": "Automatischer Verkauf aktiviert",
   "message.autosell.disabled": "Automatischer Verkauf deaktiviert",
+  "message.autosell.diagnostics_hint": "Bei einem Fehler sofort F7 drücken, um das Diagnoseprotokoll zu markieren und seinen Pfad zu kopieren",
+  "message.autosell.diagnostics_saved": "Diagnose-Schnappschuss gespeichert; Protokollpfad in die Zwischenablage kopiert: %s",
+  "message.autosell.diagnostics_unavailable": "Das Diagnoseprotokoll konnte nicht geschrieben werden; stattdessen Minecrafts logs/latest.log anhängen",
   "message.autosell.near_full_resync": "Automatischer Verkauf: Inventar blieb bei 35/36 belegten Plätzen; Aktualisierung durch das Verkaufsfenster",
   "message.autosell.screen_retry": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; Versuch %s/%s folgt",
   "message.autosell.transfer_retry": "Automatischer Verkauf: Übertragung nicht abgeschlossen; Versuch %s/%s folgt",
   "message.autosell.click_retry": "Automatischer Verkauf: Server hat eine Verschiebung nicht bestätigt; erneuter Versuch (%s/%s)",
-  "message.autosell.auto_disabled": "Wiederherstellungsgrenze erreicht (%s Versuche); zum erneuten Aktivieren die Umschalttaste drücken",
+  "message.autosell.auto_disabled": "Wiederherstellungsgrenze erreicht (%s Versuche); beim Melden %s anhängen und danach die Umschalttaste erneut drücken",
   "message.autosell.no_progress": "Automatischer Verkauf: Keine Gegenstände verschoben; Verkaufsfenster wird geschlossen"
 }

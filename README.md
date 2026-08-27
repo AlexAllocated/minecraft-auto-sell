@@ -6,15 +6,29 @@ It was built for a server whose operators explicitly permit this automation. Che
 
 ## Download
 
-Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.0.5.jar`. The similarly named sources JAR is for developers and is not needed.
+Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.0.6.jar`. The similarly named sources JAR is for developers and is not needed.
 
 ## Install
 
 1. Install Minecraft Java 26.2, [Fabric Loader 0.19.3 or newer](https://fabricmc.net/use/installer/), and a [Fabric API build for Minecraft 26.2](https://modrinth.com/mod/fabric-api).
-2. Copy the downloaded `autosell-1.0.5.jar` into the Minecraft `mods` directory.
+2. Copy the downloaded `autosell-1.0.6.jar` into the Minecraft `mods` directory.
 3. Join the server and press **F6** to enable Auto Sell. Press F6 again to disable it.
 
 The toggle appears under **Options > Controls > Key Binds > Auto Sell**, where it can be rebound. Auto Sell always starts disabled and resets to disabled after disconnecting.
+
+## Reporting a problem
+
+Auto Sell writes a dedicated diagnostic history to `logs/autosell-debug.log` inside the active Minecraft installation or launcher instance. It records state transitions, timers, screen titles, inventory and sell-menu item IDs/counts, container state IDs, click acknowledgements, retries, and a snapshot every 10 seconds while enabled. It does not record chat, coordinates, the player name, or the server address.
+
+When the problem is visible:
+
+1. Before toggling Auto Sell, leaving the server, or restarting Minecraft, press **F7**. This adds an `incident_marker` with a complete current snapshot and copies the exact log path to the clipboard.
+2. In the report's file-upload window, paste the copied path into the **File name** box and select **Open**. To inspect it first, paste the same path into Windows File Explorer's address bar.
+3. Send `autosell-debug.log` with the report. If requested, also send `autosell-debug-previous.log` from the same folder.
+
+The files are plain text. Attaching them is preferable to pasting a very long message, but the relevant lines can be copied from a text editor if attachment is unavailable. Each file is capped at 4 MiB; the current and immediately previous log keep at most 8 MiB total. A normal Minecraft restart moves the current file to `autosell-debug-previous.log`.
+
+The F7 diagnostic key appears alongside F6 under **Options > Controls > Key Binds > Auto Sell** and can also be rebound.
 
 ## Behavior and safeguards
 
@@ -68,7 +82,7 @@ These are client game ticks, normally 20 per second; they are not redstone ticks
 | `retryDelayTicks` | `60` | Wait 3 seconds before a recovery attempt. |
 | `maxRetries` | `5` | Disable Auto Sell after this many unsuccessful recovery attempts; `0` disables automatic recovery. |
 
-Invalid or non-positive timing values are replaced with safe defaults. Existing config files are rewritten with the current properties on launch; obsolete v1.0.3 retry properties are removed automatically. On the first v1.0.5 launch, v1.0.4's default `clickDelayTicks` value of `3` is migrated to the faster new default of `1`; a custom value is preserved.
+Invalid or non-positive timing values are replaced with safe defaults. Existing config files are rewritten with the current properties on launch; obsolete v1.0.3 retry properties are removed automatically. On the first launch of v1.0.5 or newer, v1.0.4's default `clickDelayTicks` value of `3` is migrated to the faster new default of `1`; a custom value is preserved.
 
 ## Build
 
@@ -78,7 +92,7 @@ JDK 25 is required. The included Gradle wrapper downloads the rest of the toolch
 ./gradlew build
 ```
 
-The installable JAR is written to `build/libs/autosell-1.0.5.jar`.
+The installable JAR is written to `build/libs/autosell-1.0.6.jar`.
 
 Pushing a version tag such as `v1.0.0` runs the release workflow. The workflow requires the tag to match `mod_version`, runs the full build and tests, creates a SHA-256 checksum, and publishes both files on a GitHub release.
 
