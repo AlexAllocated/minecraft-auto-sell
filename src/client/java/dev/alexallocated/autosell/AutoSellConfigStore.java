@@ -30,10 +30,13 @@ final class AutoSellConfigStore {
 							data.windowTitle,
 							data.screenTimeoutTicks,
 							data.nearFullResyncTicks,
+							data.batchSize,
 							AutoSellConfigMigration.clickDelayTicks(data.configVersion, data.clickDelayTicks),
 							data.clickAckTimeoutTicks,
-							data.closeDelayTicks,
-							data.postCloseDelayTicks,
+							AutoSellConfigMigration.closeTicks(data.configVersion, data.closeDelayTicks,
+									AutoSellSettings.DEFAULT_CLOSE_DELAY_TICKS),
+							AutoSellConfigMigration.closeTicks(data.configVersion, data.postCloseDelayTicks,
+									AutoSellSettings.DEFAULT_POST_CLOSE_DELAY_TICKS),
 							data.retryDelayTicks,
 							data.maxRetries
 					);
@@ -61,6 +64,7 @@ final class AutoSellConfigStore {
 		private String windowTitle = AutoSellSettings.DEFAULT_WINDOW_TITLE;
 		private int screenTimeoutTicks = AutoSellSettings.DEFAULT_SCREEN_TIMEOUT_TICKS;
 		private int nearFullResyncTicks = AutoSellSettings.DEFAULT_NEAR_FULL_RESYNC_TICKS;
+		private int batchSize = AutoSellSettings.DEFAULT_BATCH_SIZE;
 		private int clickDelayTicks = AutoSellSettings.DEFAULT_CLICK_DELAY_TICKS;
 		private int clickAckTimeoutTicks = AutoSellSettings.DEFAULT_CLICK_ACK_TIMEOUT_TICKS;
 		private int closeDelayTicks = AutoSellSettings.DEFAULT_CLOSE_DELAY_TICKS;
@@ -74,6 +78,7 @@ final class AutoSellConfigStore {
 			data.windowTitle = settings.windowTitle();
 			data.screenTimeoutTicks = settings.screenTimeoutTicks();
 			data.nearFullResyncTicks = settings.nearFullResyncTicks();
+			data.batchSize = settings.batchSize();
 			data.clickDelayTicks = settings.clickDelayTicks();
 			data.clickAckTimeoutTicks = settings.clickAckTimeoutTicks();
 			data.closeDelayTicks = settings.closeDelayTicks();

@@ -10,7 +10,8 @@
   "message.autosell.near_full_resync": "Auto Sell: inventory stayed at 35/36 occupied slots; refreshing it through the sell window",
   "message.autosell.screen_retry": "Auto Sell: sell window did not open; retry %s/%s scheduled",
   "message.autosell.transfer_retry": "Auto Sell: transfer did not complete; retry %s/%s scheduled",
-  "message.autosell.click_retry": "Auto Sell: server did not acknowledge an item move; retrying (%s/%s)",
   "message.autosell.auto_disabled": "Auto Sell recovery limit reached (%s retries); attach %s when reporting this problem, then use the toggle key to enable it again",
-  "message.autosell.no_progress": "Auto Sell: no items moved; closing this sell window"
+  "message.autosell.no_progress": "Auto Sell: no items moved; closing this sell window",
+  "message.autosell.batch_reduced": "Auto Sell received an incomplete batch. Future batches will move up to %s stacks until you toggle Auto Sell again.",
+  "message.autosell.rate": "Auto Sell deposited %s items in %s seconds (about %s items/hour)."
 }

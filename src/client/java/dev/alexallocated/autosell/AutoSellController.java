@@ -1,23 +1,15 @@
 package dev.alexallocated.autosell;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
-import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.HashedStack;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 
 final class AutoSellController {
@@ -26,30 +18,32 @@ final class AutoSellController {
 	private final AutoSellStateMachine stateMachine = new AutoSellStateMachine();
 	private final AutoSellSettings settings;
 	private final AutoSellDebugLog debugLog;
-	private final Deque<Integer> transferQueue = new ArrayDeque<>();
-	private boolean transferMadeProgress;
+	private SellTransfer transfer;
+	private int batchSize;
+	private int batchesSent;
+	private long enabledAtNanos;
+	private long sessionDeposits;
 	private boolean diagnosticInstructionsShown;
 	private boolean wasInWorld;
-	private int containerItemCountAtStart = -1;
 	private int lastOccupiedInventorySlots = -1;
 	private String lastScreen = "unobserved";
-	private Integer pendingMenuSlot;
-	private int pendingContainerId = -1;
-	private int pendingStateId = -1;
-	private int pendingItemCount = -1;
 	private int transferClicksSent;
-	private int transferAcknowledgements;
-	private int transferClickRetries;
 	private long clientTicks;
 	private long transferStartedAtTick = -1;
 
 	AutoSellController(AutoSellSettings settings, AutoSellDebugLog debugLog) {
 		this.settings = settings;
+		batchSize = settings.batchSize();
 		this.debugLog = debugLog;
 	}
 
 	void toggle(Minecraft client) {
 		boolean enabled = stateMachine.toggle();
+		if (enabled) {
+			batchSize = settings.batchSize();
+			enabledAtNanos = System.nanoTime();
+			sessionDeposits = 0;
+		}
 		clearTransferTracking();
 		debugLog.event("manual_toggle", "enabled=" + enabled + " " + fullSnapshot(client));
 		if (client.player != null) {
@@ -85,6 +79,9 @@ final class AutoSellController {
 				"settings=" + quoted(settings.toString()) + " " + fullSnapshot(client)
 		);
 		if (client.player != null) {
+			if (stateMachine.isEnabled() && sessionDeposits > 0) {
+				notify(client.player, "message.autosell.rate", sessionDeposits, Math.round(elapsedSeconds()), itemsPerHour());
+			}
 			if (saved) {
 				client.keyboardHandler.setClipboard(absolutePath);
 				notify(client.player, "message.autosell.diagnostics_saved", absolutePath);
@@ -104,8 +101,8 @@ final class AutoSellController {
 		int occupiedInventorySlots = InventoryOccupancy.countOccupied(occupiedSlots);
 		String screen = describeScreen(client);
 		observeClientState(client, inWorld, occupiedInventorySlots, screen);
-		if (matchingScreen) {
-			observeContainerProgress(player);
+		if (matchingScreen && transfer != null) {
+			transfer.observe();
 		}
 
 		AutoSellStateMachine.Input input = new AutoSellStateMachine.Input(
@@ -116,9 +113,9 @@ final class AutoSellController {
 				inventoryFull,
 				occupiedInventorySlots,
 				matchingScreen,
-				!transferQueue.isEmpty(),
-				transferMadeProgress,
-				inWorld && isPendingClickAcknowledged(player, matchingScreen)
+				transfer != null && transfer.hasNext(),
+				transfer != null && transfer.deposited() > 0,
+				transfer != null && transfer.acknowledged()
 		);
 
 		AutoSellStateMachine.Phase previousPhase = stateMachine.phase();
@@ -136,7 +133,9 @@ final class AutoSellController {
 		if (action == AutoSellStateMachine.Action.NONE && previousPhase != stateMachine.phase()) {
 			if (previousPhase == AutoSellStateMachine.Phase.WAITING_FOR_CLOSE
 					&& stateMachine.phase() == AutoSellStateMachine.Phase.POST_CLOSE_DELAY) {
+				sessionDeposits += transfer.deposited();
 				debugLog.event("sale_confirmed", fullSnapshot(client));
+				clearTransferTracking();
 			} else {
 				debugLog.event(
 						"phase_changed",
@@ -157,13 +156,16 @@ final class AutoSellController {
 				notify(player, "message.autosell.near_full_resync");
 				sendSellCommand(client, "near_full_resync");
 			}
-			case BEGIN_TRANSFER -> beginTransfer(client, player);
-			case MOVE_NEXT_SLOT -> moveNextSlot(client, player);
-			case CLICK_ACKNOWLEDGED -> acknowledgePendingClick(player);
-			case RETRY_PENDING_SLOT -> {
-				retryPendingSlot(client, player);
-				debugLog.event("click_retry", shortSnapshot(client));
-				notify(player, "message.autosell.click_retry", stateMachine.retriesUsed(), settings.maxRetries());
+			case BEGIN_TRANSFER -> beginTransfer(client, (ContainerScreen) client.gui.screen(), player);
+			case SEND_BATCH -> sendBatch(client);
+			case BATCH_ACKNOWLEDGED -> debugLog.event("batch_acknowledged", shortSnapshot(client));
+			case BATCH_TIMED_OUT -> {
+				int previousSize = batchSize;
+				batchSize = SellTransfer.reducedBatchSize(batchSize);
+				debugLog.event("batch_timeout", "previousBatchSize=" + previousSize + " " + fullSnapshot(client));
+				if (batchSize < previousSize) {
+					notify(player, "message.autosell.batch_reduced", batchSize);
+				}
 			}
 			case CLOSE_SCREEN -> closeSellScreen(client, player);
 			case SCREEN_RETRY_SCHEDULED -> {
@@ -203,7 +205,10 @@ final class AutoSellController {
 
 	private boolean isMatchingSellScreen(Minecraft client) {
 		return client.gui.screen() instanceof ContainerScreen screen
-				&& settings.windowTitle().equals(screen.getTitle().getString());
+				&& settings.windowTitle().equals(screen.getTitle().getString())
+				&& screen.getMenu() == client.player.containerMenu
+				&& (transfer == null ? screen.getMenu().getCarried().isEmpty() : transfer.matches(screen.getMenu()))
+				&& client.getConnection() != null;
 	}
 
 	private List<Boolean> mainInventoryOccupancy(LocalPlayer player) {
@@ -221,248 +226,44 @@ final class AutoSellController {
 		}
 	}
 
-	private void beginTransfer(Minecraft client, LocalPlayer player) {
-		transferQueue.clear();
-		transferMadeProgress = false;
-		clearPendingClick();
+	private void beginTransfer(Minecraft client, ContainerScreen screen, LocalPlayer player) {
+		transfer = new SellTransfer(screen.getMenu(), player.getInventory());
 		transferClicksSent = 0;
-		transferAcknowledgements = 0;
-		transferClickRetries = 0;
+		batchesSent = 0;
 		transferStartedAtTick = clientTicks;
-
-		AbstractContainerMenu menu = player.containerMenu;
-		containerItemCountAtStart = countContainerItems(menu, player);
-		int availableSellSlots = (int) menu.slots.stream()
-				.filter(slot -> slot.container != player.getInventory())
-				.filter(slot -> !slot.hasItem())
-				.count();
-		List<TransferSlotSelector.SlotView> slots = new ArrayList<>();
-		for (int menuSlot = 0; menuSlot < menu.slots.size(); menuSlot++) {
-			Slot slot = menu.slots.get(menuSlot);
-			slots.add(new TransferSlotSelector.SlotView(
-					menuSlot,
-					slot.container == player.getInventory(),
-					slot.getContainerSlot(),
-					slot.hasItem()
-			));
-		}
-
-		transferQueue.addAll(TransferSlotSelector.selectMainInventorySlots(slots, availableSellSlots));
-		debugLog.event(
-				"transfer_begin",
-				"availableSellSlots=" + availableSellSlots
-						+ " queuedSlots=" + transferQueue
-						+ " containerItemsAtStart=" + containerItemCountAtStart
-						+ " " + fullSnapshot(client)
-		);
+		debugLog.event("transfer_begin", fullSnapshot(client));
 	}
 
-	private boolean isMainInventorySlot(Slot slot, LocalPlayer player) {
-		int inventorySlot = slot.getContainerSlot();
-		return slot.container == player.getInventory()
-				&& inventorySlot >= 0
-				&& inventorySlot < InventoryOccupancy.MAIN_INVENTORY_SIZE;
-	}
-
-	private void moveNextSlot(Minecraft client, LocalPlayer player) {
-		Integer menuSlot = transferQueue.pollFirst();
-		if (menuSlot == null) {
-			debugLog.event("click_skipped", "reason=queue_empty " + shortSnapshot(client));
-			return;
-		}
-
-		sendQuickMovePacket(client, player, menuSlot, false);
-	}
-
-	private void retryPendingSlot(Minecraft client, LocalPlayer player) {
-		Integer menuSlot = pendingMenuSlot;
-		if (menuSlot == null) {
-			debugLog.event("click_retry_skipped", "reason=no_pending_slot " + shortSnapshot(client));
-			return;
-		}
-
-		sendQuickMovePacket(client, player, menuSlot, true);
-	}
-
-	private void sendQuickMovePacket(Minecraft client, LocalPlayer player, int menuSlot, boolean retry) {
-		clearPendingClick();
-		ClientPacketListener connection = client.getConnection();
-		if (connection == null) {
-			debugLog.event("click_skipped", "reason=no_connection menuSlot=" + menuSlot + " retry=" + retry);
-			return;
-		}
-
-		AbstractContainerMenu menu = player.containerMenu;
-		if (menuSlot < 0 || menuSlot >= menu.slots.size()) {
-			debugLog.event(
-					"click_skipped",
-					"reason=invalid_menu_slot menuSlot=" + menuSlot + " menuSize=" + menu.slots.size() + " retry=" + retry
-			);
-			return;
-		}
-
-		Slot slot = menu.slots.get(menuSlot);
-		if (isMainInventorySlot(slot, player) && slot.hasItem()) {
-			pendingMenuSlot = menuSlot;
-			pendingContainerId = menu.containerId;
-			pendingStateId = menu.getStateId();
-			pendingItemCount = slot.getItem().getCount();
-			transferClicksSent++;
-			if (retry) {
-				transferClickRetries++;
-			}
-			debugLog.event(
-					"click_sent",
-					"tick=" + clientTicks
-							+ " retry=" + retry
-							+ " clickNumber=" + transferClicksSent
-							+ " menuSlot=" + menuSlot
-							+ " inventorySlot=" + slot.getContainerSlot()
-							+ " item=" + describeStack(slot.getItem())
-							+ " containerId=" + pendingContainerId
-							+ " stateId=" + pendingStateId
-							+ " queueRemaining=" + transferQueue.size()
-			);
-
-			// Do not apply the click optimistically. Waiting for the server's state update
-			// prevents late corrections for a closed menu from creating ghost inventory slots.
-			connection.send(new ServerboundContainerClickPacket(
-					menu.containerId,
-					menu.getStateId(),
-					(short) menuSlot,
-					(byte) 0,
-					ContainerInput.QUICK_MOVE,
-					new Int2ObjectOpenHashMap<>(),
-					HashedStack.create(menu.getCarried(), connection.decoratedHashOpsGenenerator())
-			));
-		} else {
-			debugLog.event(
-					"click_skipped",
-					"reason=slot_not_movable menuSlot=" + menuSlot
-							+ " inventorySlot=" + slot.getContainerSlot()
-							+ " playerInventory=" + (slot.container == player.getInventory())
-							+ " item=" + describeStack(slot.getItem())
-							+ " retry=" + retry
-			);
-		}
-	}
-
-	private boolean isPendingClickAcknowledged(LocalPlayer player, boolean matchingScreen) {
-		return pendingMenuSlot == null
-				|| (matchingScreen
-				&& player.containerMenu.containerId == pendingContainerId
-				&& player.containerMenu.getStateId() != pendingStateId);
-	}
-
-	private void acknowledgePendingClick(LocalPlayer player) {
-		String result = "pending=none";
-		if (pendingMenuSlot != null
-				&& player.containerMenu.containerId == pendingContainerId
-				&& pendingMenuSlot >= 0
-				&& pendingMenuSlot < player.containerMenu.slots.size()) {
-			Slot slot = player.containerMenu.slots.get(pendingMenuSlot);
-			boolean itemCountDecreased = !slot.hasItem() || slot.getItem().getCount() < pendingItemCount;
-			if (itemCountDecreased) {
-				transferMadeProgress = true;
-			}
-			result = "menuSlot=" + pendingMenuSlot
-					+ " inventorySlot=" + slot.getContainerSlot()
-					+ " itemBeforeCount=" + pendingItemCount
-					+ " itemAfter=" + describeStack(slot.getItem())
-					+ " itemCountDecreased=" + itemCountDecreased
-					+ " containerId=" + player.containerMenu.containerId
-					+ " stateIdBefore=" + pendingStateId
-					+ " stateIdAfter=" + player.containerMenu.getStateId();
-		} else if (pendingMenuSlot != null) {
-			result = "pendingMenuSlot=" + pendingMenuSlot
-					+ " pendingContainerId=" + pendingContainerId
-					+ " currentContainerId=" + player.containerMenu.containerId
-					+ " pendingStateId=" + pendingStateId
-					+ " currentStateId=" + player.containerMenu.getStateId()
-					+ " validSlot=" + (pendingMenuSlot >= 0 && pendingMenuSlot < player.containerMenu.slots.size());
-		}
-
-		observeContainerProgress(player);
-		transferAcknowledgements++;
-		debugLog.event(
-				"click_acknowledged",
-				"tick=" + clientTicks
-						+ " " + result
-						+ " acknowledgementNumber=" + transferAcknowledgements
-						+ " queueRemaining=" + transferQueue.size()
-						+ " transferMadeProgress=" + transferMadeProgress
-		);
-		clearPendingClick();
+	private void sendBatch(Minecraft client) {
+		List<Integer> batch = transfer.sendBatch(batchSize, client.getConnection()::send);
+		transferClicksSent += batch.size();
+		batchesSent++;
+		debugLog.event("batch_sent", "menuSlots=" + batch + " " + shortSnapshot(client));
 	}
 
 	private void closeSellScreen(Minecraft client, LocalPlayer player) {
-		debugLog.event(
-				"close_requested",
-				"transferMadeProgress=" + transferMadeProgress
-						+ " clicksSent=" + transferClicksSent
-						+ " acknowledgements=" + transferAcknowledgements
-						+ " clickRetries=" + transferClickRetries
-						+ " transferTicks=" + transferDurationTicks()
-						+ " " + fullSnapshot(client)
-		);
-		transferQueue.clear();
-		clearPendingClick();
-		if (!transferMadeProgress) {
+		debugLog.event("close_requested", fullSnapshot(client));
+		if (transfer.deposited() == 0) {
 			notify(player, "message.autosell.no_progress");
 		}
-
-		if (client.gui.screen() instanceof ContainerScreen screen
-				&& settings.windowTitle().equals(screen.getTitle().getString())) {
+		if (isMatchingSellScreen(client)) {
 			player.closeContainer();
 		}
-
-		containerItemCountAtStart = -1;
-	}
-
-	private void observeContainerProgress(LocalPlayer player) {
-		if (containerItemCountAtStart < 0) {
-			return;
-		}
-
-		int currentContainerItemCount = countContainerItems(player.containerMenu, player);
-		if (currentContainerItemCount > containerItemCountAtStart && !transferMadeProgress) {
-			transferMadeProgress = true;
-			debugLog.event(
-					"transfer_progress_observed",
-					"tick=" + clientTicks
-							+ " containerItemsAtStart=" + containerItemCountAtStart
-							+ " currentContainerItems=" + currentContainerItemCount
-							+ " containerId=" + player.containerMenu.containerId
-							+ " stateId=" + player.containerMenu.getStateId()
-			);
-		} else if (currentContainerItemCount > containerItemCountAtStart) {
-			transferMadeProgress = true;
-		}
-	}
-
-	private int countContainerItems(AbstractContainerMenu menu, LocalPlayer player) {
-		return menu.slots.stream()
-				.filter(slot -> slot.container != player.getInventory())
-				.mapToInt(slot -> slot.getItem().getCount())
-				.sum();
 	}
 
 	private void clearTransferTracking() {
-		transferQueue.clear();
-		transferMadeProgress = false;
-		containerItemCountAtStart = -1;
+		transfer = null;
 		transferClicksSent = 0;
-		transferAcknowledgements = 0;
-		transferClickRetries = 0;
+		batchesSent = 0;
 		transferStartedAtTick = -1;
-		clearPendingClick();
 	}
 
-	private void clearPendingClick() {
-		pendingMenuSlot = null;
-		pendingContainerId = -1;
-		pendingStateId = -1;
-		pendingItemCount = -1;
+	private double elapsedSeconds() {
+		return Math.max(1, (System.nanoTime() - enabledAtNanos) / 1_000_000_000.0);
+	}
+
+	private long itemsPerHour() {
+		return Math.round(sessionDeposits * 3600.0 / elapsedSeconds());
 	}
 
 	private void observeClientState(
@@ -557,15 +358,14 @@ final class AutoSellController {
 				+ " stateId=" + player.containerMenu.getStateId()
 				+ " menuSlotCount=" + player.containerMenu.slots.size()
 				+ " carried=" + describeStack(player.containerMenu.getCarried())
-				+ " queueSize=" + transferQueue.size()
-				+ " pendingMenuSlot=" + String.valueOf(pendingMenuSlot)
-				+ " pendingContainerId=" + pendingContainerId
-				+ " pendingStateId=" + pendingStateId
-				+ " pendingItemCount=" + pendingItemCount
-				+ " transferMadeProgress=" + transferMadeProgress
+				+ " queueSize=" + (transfer == null ? 0 : transfer.remaining())
+				+ " batchSize=" + batchSize
+				+ " batchesSent=" + batchesSent
 				+ " clicksSent=" + transferClicksSent
-				+ " acknowledgements=" + transferAcknowledgements
-				+ " clickRetries=" + transferClickRetries
+				+ " deposited=" + (transfer == null ? 0 : transfer.deposited())
+				+ " expectedDeposits=" + (transfer == null ? 0 : transfer.expectedDeposits())
+				+ " sessionDeposits=" + sessionDeposits
+				+ " estimatedItemsPerHour=" + itemsPerHour()
 				+ " transferTicks=" + transferDurationTicks();
 	}
 

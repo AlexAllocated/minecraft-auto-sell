@@ -7,7 +7,7 @@ public final class AutoSellStateMachine {
 		WAITING_FOR_SCREEN,
 		WAITING_TO_RETRY,
 		TRANSFERRING,
-		WAITING_FOR_CLICK_ACK,
+		WAITING_FOR_BATCH,
 		CLOSE_DELAY,
 		WAITING_FOR_CLOSE,
 		POST_CLOSE_DELAY
@@ -18,9 +18,9 @@ public final class AutoSellStateMachine {
 		SEND_SELL_COMMAND,
 		SEND_SELL_COMMAND_FOR_RESYNC,
 		BEGIN_TRANSFER,
-		MOVE_NEXT_SLOT,
-		CLICK_ACKNOWLEDGED,
-		RETRY_PENDING_SLOT,
+		SEND_BATCH,
+		BATCH_ACKNOWLEDGED,
+		BATCH_TIMED_OUT,
 		CLOSE_SCREEN,
 		SCREEN_RETRY_SCHEDULED,
 		TRANSFER_RETRY_SCHEDULED,
@@ -33,9 +33,9 @@ public final class AutoSellStateMachine {
 			boolean inventoryFull,
 			int occupiedInventorySlots,
 			boolean matchingSellScreen,
-			boolean hasQueuedSlot,
+			boolean hasNextBatch,
 			boolean transferSucceeded,
-			boolean clickAcknowledged
+			boolean batchAcknowledged
 	) {
 	}
 
@@ -108,7 +108,7 @@ public final class AutoSellStateMachine {
 			case WAITING_FOR_SCREEN -> waitForScreen(input, settings);
 			case WAITING_TO_RETRY -> waitToRetry(input, settings);
 			case TRANSFERRING -> transfer(input, settings);
-			case WAITING_FOR_CLICK_ACK -> waitForClickAcknowledgement(input, settings);
+			case WAITING_FOR_BATCH -> waitForBatch(input, settings);
 			case CLOSE_DELAY -> waitToClose(input, settings);
 			case WAITING_FOR_CLOSE -> waitForClose(input, settings);
 			case POST_CLOSE_DELAY -> waitAfterClose(input, settings);
@@ -199,10 +199,10 @@ public final class AutoSellStateMachine {
 			return Action.NONE;
 		}
 
-		if (input.hasQueuedSlot()) {
-			phase = Phase.WAITING_FOR_CLICK_ACK;
+		if (input.hasNextBatch()) {
+			phase = Phase.WAITING_FOR_BATCH;
 			ticksRemaining = settings.clickAckTimeoutTicks();
-			return Action.MOVE_NEXT_SLOT;
+			return Action.SEND_BATCH;
 		}
 
 		phase = Phase.CLOSE_DELAY;
@@ -210,25 +210,28 @@ public final class AutoSellStateMachine {
 		return Action.NONE;
 	}
 
-	private Action waitForClickAcknowledgement(Input input, AutoSellSettings settings) {
+	private Action waitForBatch(Input input, AutoSellSettings settings) {
 		if (!input.matchingSellScreen()) {
 			return scheduleRetry(Action.TRANSFER_RETRY_SCHEDULED, settings);
 		}
 
-		if (input.clickAcknowledged()) {
-			phase = Phase.TRANSFERRING;
-			ticksRemaining = settings.clickDelayTicks() - 1;
-			return Action.CLICK_ACKNOWLEDGED;
+		if (input.batchAcknowledged()) {
+			if (input.hasNextBatch()) {
+				phase = Phase.TRANSFERRING;
+				ticksRemaining = settings.clickDelayTicks() - 1;
+			} else {
+				phase = Phase.CLOSE_DELAY;
+				ticksRemaining = settings.closeDelayTicks();
+			}
+			return Action.BATCH_ACKNOWLEDGED;
 		}
 
-		ticksRemaining--;
-		if (ticksRemaining <= 0) {
-			if (!claimRetry(settings)) {
-				return Action.AUTO_DISABLED;
-			}
-
-			ticksRemaining = settings.clickAckTimeoutTicks();
-			return Action.RETRY_PENDING_SLOT;
+		if (--ticksRemaining <= 0) {
+			// A refilled slot could now contain a different stack. Never replay
+			// a stale batch. A sale with zero deposits uses the bounded retry path.
+			phase = Phase.CLOSE_DELAY;
+			ticksRemaining = settings.closeDelayTicks();
+			return Action.BATCH_TIMED_OUT;
 		}
 
 		return Action.NONE;

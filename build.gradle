@@ -44,6 +44,9 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test', Test) {
 	useJUnitPlatform()
+	// Minecraft writes a log when the menu integration tests bootstrap its registries.
+	workingDir = layout.buildDirectory.dir('test-run').get().asFile
+	doFirst { workingDir.mkdirs() }
 }
 
 java {

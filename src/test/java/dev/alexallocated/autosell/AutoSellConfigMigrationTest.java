@@ -16,6 +16,14 @@ class AutoSellConfigMigrationTest {
 	}
 
 	@Test
+	void upgradesOnlyFormerDefaultsAndKeepsCustomTimings() {
+		assertEquals(3, AutoSellConfigMigration.closeTicks(1, 10, 3));
+		assertEquals(1, AutoSellConfigMigration.closeTicks(1, 1, 3));
+		assertEquals(10, AutoSellConfigMigration.closeTicks(2, 10, 3));
+		assertEquals(3, AutoSellConfigMigration.clickDelayTicks(1, 3));
+	}
+
+	@Test
 	void currentConfigValueIsPreserved() {
 		assertEquals(3, AutoSellConfigMigration.clickDelayTicks(
 				AutoSellConfigMigration.CURRENT_VERSION,

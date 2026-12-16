@@ -5,11 +5,11 @@ import org.junit.jupiter.api.Test;
 
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.AUTO_DISABLED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BEGIN_TRANSFER;
-import static dev.alexallocated.autosell.AutoSellStateMachine.Action.CLICK_ACKNOWLEDGED;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BATCH_ACKNOWLEDGED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.CLOSE_SCREEN;
-import static dev.alexallocated.autosell.AutoSellStateMachine.Action.MOVE_NEXT_SLOT;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_BATCH;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.NONE;
-import static dev.alexallocated.autosell.AutoSellStateMachine.Action.RETRY_PENDING_SLOT;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BATCH_TIMED_OUT;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SCREEN_RETRY_SCHEDULED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND_FOR_RESYNC;
@@ -43,14 +43,14 @@ class AutoSellStateMachineTest {
 	}
 
 	@Test
-	void waitsForServerAcknowledgementBeforeMovingAnotherSlot() {
+	void waitsForTheEntireBatchBeforeSendingAnother() {
 		startTransfer(SETTINGS);
 
-		assertEquals(MOVE_NEXT_SLOT, machine.tick(input(true, false, true, true, true), SETTINGS));
-		assertEquals(AutoSellStateMachine.Phase.WAITING_FOR_CLICK_ACK, machine.phase());
+		assertEquals(SEND_BATCH, machine.tick(input(true, false, true, true, true), SETTINGS));
+		assertEquals(AutoSellStateMachine.Phase.WAITING_FOR_BATCH, machine.phase());
 		assertEquals(NONE, machine.tick(input(true, false, true, true, true, false, false), SETTINGS));
-		assertEquals(CLICK_ACKNOWLEDGED, machine.tick(input(true, false, true, true, true), SETTINGS));
-		assertEquals(MOVE_NEXT_SLOT, machine.tick(input(true, false, true, true, true), SETTINGS));
+		assertEquals(BATCH_ACKNOWLEDGED, machine.tick(input(true, false, true, true, true), SETTINGS));
+		assertEquals(SEND_BATCH, machine.tick(input(true, false, true, true, true), SETTINGS));
 	}
 
 	@Test
@@ -93,29 +93,36 @@ class AutoSellStateMachineTest {
 	}
 
 	@Test
-	void retriesAnUnacknowledgedClick() {
-		AutoSellSettings settings = settings(100, 1, 2, 10, 10, 3, 2);
+	void partialBatchTimesOutAndClosesWithoutReplayingRefilledSlots() {
+		AutoSellSettings settings = settings(100, 1, 2, 1, 1, 3, 2);
 		startTransfer(settings);
-		machine.tick(input(true, false, true, true, true), settings);
-
-		assertEquals(NONE, machine.tick(input(true, false, true, true, true, false, false), settings));
-		assertEquals(RETRY_PENDING_SLOT, machine.tick(input(true, false, true, true, true, false, false), settings));
-		assertEquals(1, machine.retriesUsed());
-		assertEquals(CLICK_ACKNOWLEDGED, machine.tick(input(true, false, true, true, true), settings));
+		assertEquals(SEND_BATCH, machine.tick(input(true, false, true, true, true), settings));
+		var partial = input(true, false, true, true, true, true, false);
+		assertEquals(NONE, machine.tick(partial, settings));
+		assertEquals(BATCH_TIMED_OUT, machine.tick(partial, settings));
+		assertEquals(CLOSE_SCREEN, machine.tick(partial, settings));
+		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
 	}
 
 	@Test
-	void repeatedUnacknowledgedClicksDisableAutomation() {
-		AutoSellSettings settings = settings(100, 1, 2, 10, 10, 3, 1);
+	void unconfirmedBatchWithNoDepositsStillHonorsRetryLimit() {
+		AutoSellSettings settings = settings(100, 1, 1, 1, 1, 1, 1);
 		startTransfer(settings);
-		machine.tick(input(true, false, true, true, true), settings);
-
-		machine.tick(input(true, false, true, true, true, false, false), settings);
-		assertEquals(RETRY_PENDING_SLOT, machine.tick(input(true, false, true, true, true, false, false), settings));
-		machine.tick(input(true, false, true, true, true, false, false), settings);
-		assertEquals(AUTO_DISABLED, machine.tick(input(true, false, true, true, true, false, false), settings));
+		var empty = input(true, false, true, true, true, false, false);
+		var closed = input(true, true, true, false, false);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			assertEquals(SEND_BATCH, machine.tick(empty, settings));
+			assertEquals(BATCH_TIMED_OUT, machine.tick(empty, settings));
+			assertEquals(CLOSE_SCREEN, machine.tick(empty, settings));
+			if (attempt == 0) {
+				assertEquals(TRANSFER_RETRY_SCHEDULED, machine.tick(closed, settings));
+				assertEquals(SEND_SELL_COMMAND, machine.tick(closed, settings));
+				assertEquals(BEGIN_TRANSFER, machine.tick(empty, settings));
+			}
+		}
+		assertEquals(AUTO_DISABLED, machine.tick(closed, settings));
 		assertFalse(machine.isEnabled());
-		assertEquals(AutoSellStateMachine.Phase.DISABLED, machine.phase());
 	}
 
 	@Test
@@ -287,6 +294,7 @@ class AutoSellStateMachineTest {
 				"Items verkaufen",
 				screenTimeoutTicks,
 				nearFullResyncTicks,
+				AutoSellSettings.DEFAULT_BATCH_SIZE,
 				clickDelayTicks,
 				clickAckTimeoutTicks,
 				closeDelayTicks,
@@ -301,14 +309,14 @@ class AutoSellStateMachineTest {
 			boolean normalGameplay,
 			boolean inventoryFull,
 			boolean matchingScreen,
-			boolean hasQueuedSlot
+			boolean hasNextBatch
 	) {
 		return input(
 				inWorld,
 				normalGameplay,
 				inventoryFull,
 				matchingScreen,
-				hasQueuedSlot,
+				hasNextBatch,
 				false,
 				true
 		);
@@ -319,7 +327,7 @@ class AutoSellStateMachineTest {
 			boolean normalGameplay,
 			boolean inventoryFull,
 			boolean matchingScreen,
-			boolean hasQueuedSlot,
+			boolean hasNextBatch,
 			boolean transferSucceeded
 	) {
 		return input(
@@ -327,7 +335,7 @@ class AutoSellStateMachineTest {
 				normalGameplay,
 				inventoryFull,
 				matchingScreen,
-				hasQueuedSlot,
+				hasNextBatch,
 				transferSucceeded,
 				true
 		);
@@ -338,9 +346,9 @@ class AutoSellStateMachineTest {
 			boolean normalGameplay,
 			boolean inventoryFull,
 			boolean matchingScreen,
-			boolean hasQueuedSlot,
+			boolean hasNextBatch,
 			boolean transferSucceeded,
-			boolean clickAcknowledged
+			boolean batchAcknowledged
 	) {
 		return new AutoSellStateMachine.Input(
 				inWorld,
@@ -348,9 +356,9 @@ class AutoSellStateMachineTest {
 				inventoryFull,
 				inventoryFull ? InventoryOccupancy.MAIN_INVENTORY_SIZE : 0,
 				matchingScreen,
-				hasQueuedSlot,
+				hasNextBatch,
 				transferSucceeded,
-				clickAcknowledged
+				batchAcknowledged
 		);
 	}
 
@@ -359,7 +367,7 @@ class AutoSellStateMachineTest {
 			boolean normalGameplay,
 			int occupiedInventorySlots,
 			boolean matchingScreen,
-			boolean hasQueuedSlot
+			boolean hasNextBatch
 	) {
 		return new AutoSellStateMachine.Input(
 				inWorld,
@@ -367,7 +375,7 @@ class AutoSellStateMachineTest {
 				occupiedInventorySlots == InventoryOccupancy.MAIN_INVENTORY_SIZE,
 				occupiedInventorySlots,
 				matchingScreen,
-				hasQueuedSlot,
+				hasNextBatch,
 				false,
 				true
 		);

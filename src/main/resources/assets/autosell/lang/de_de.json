@@ -10,7 +10,8 @@
   "message.autosell.near_full_resync": "Automatischer Verkauf: Inventar blieb bei 35/36 belegten Plätzen; Aktualisierung durch das Verkaufsfenster",
   "message.autosell.screen_retry": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; Versuch %s/%s folgt",
   "message.autosell.transfer_retry": "Automatischer Verkauf: Übertragung nicht abgeschlossen; Versuch %s/%s folgt",
-  "message.autosell.click_retry": "Automatischer Verkauf: Server hat eine Verschiebung nicht bestätigt; erneuter Versuch (%s/%s)",
   "message.autosell.auto_disabled": "Wiederherstellungsgrenze erreicht (%s Versuche); beim Melden %s anhängen und danach die Umschalttaste erneut drücken",
-  "message.autosell.no_progress": "Automatischer Verkauf: Keine Gegenstände verschoben; Verkaufsfenster wird geschlossen"
+  "message.autosell.no_progress": "Automatischer Verkauf: Keine Gegenstände verschoben; Verkaufsfenster wird geschlossen",
+  "message.autosell.batch_reduced": "Der Server hat nicht alle Stapel bestätigt. Bis zum erneuten Einschalten verschiebt Auto Sell höchstens %s Stapel auf einmal.",
+  "message.autosell.rate": "Auto Sell hat in %2$s Sekunden %1$s Gegenstände eingelagert (ca. %3$s pro Stunde)."
 }
