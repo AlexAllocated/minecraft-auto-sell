@@ -43,6 +43,13 @@ final class SellTransfer {
 		queued = new ArrayDeque<>(TransferSlotSelector.selectMainInventorySlots(slots, freeSlots));
 	}
 
+	static boolean ready(ChestMenu menu) {
+		// A newly opened client menu already shows local player slots. Wait for
+		// server content before using them. Some plugins use state ID zero.
+		int button = menu.getContainer().getContainerSize() - 1;
+		return menu.getStateId() != 0 || !menu.getContainer().getItem(button).isEmpty();
+	}
+
 	boolean matches(ChestMenu current) {
 		return current == menu && menu.getCarried().isEmpty();
 	}

@@ -6,7 +6,9 @@ import org.junit.jupiter.api.Test;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.AUTO_DISABLED;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BEGIN_TRANSFER;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BATCH_ACKNOWLEDGED;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.CLOSE_REFRESH_ONLY;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.CLOSE_SCREEN;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_STALL_CHECK;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_BATCH;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.NONE;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.BATCH_TIMED_OUT;
@@ -93,6 +95,87 @@ class AutoSellStateMachineTest {
 	}
 
 	@Test
+	void watchdogStillFiresWhenFlickeringSlotCountsKeepResettingNearFullTimer() {
+		machine.toggle();
+		for (int i = 1; i < AutoSellStateMachine.STALL_CHECK_TICKS; i++) {
+			assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 34 + i % 2, false, false), SETTINGS));
+		}
+		assertEquals(SEND_STALL_CHECK, machine.tick(inputWithOccupied(true, true, 32, false, false), SETTINGS));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, false, 32, false, false), SETTINGS));
+		assertEquals(BEGIN_TRANSFER, machine.tick(inputWithOccupied(true, false, 36, true, false), SETTINGS));
+		assertEquals(SEND_BATCH, machine.tick(inputWithOccupied(true, false, 36, true, true), SETTINGS));
+	}
+
+	@Test
+	void genuinePartialInventoryIsLeftAloneAndRechecksBackOff() {
+		machine.toggle();
+		var partial = inputWithOccupied(true, true, 33, false, false);
+		for (int i = 1; i < AutoSellStateMachine.STALL_CHECK_TICKS; i++) {
+			assertEquals(NONE, machine.tick(partial, SETTINGS));
+		}
+		assertEquals(SEND_STALL_CHECK, machine.tick(partial, SETTINGS));
+		assertEquals(CLOSE_REFRESH_ONLY, machine.tick(inputWithOccupied(true, false, 33, true, true), SETTINGS));
+		assertEquals(NONE, machine.tick(partial, SETTINGS));
+		for (int i = 1; i < SETTINGS.postCloseDelayTicks() + AutoSellStateMachine.PARTIAL_RECHECK_TICKS - 1; i++) {
+			assertEquals(NONE, machine.tick(partial, SETTINGS));
+		}
+		assertEquals(SEND_STALL_CHECK, machine.tick(partial, SETTINGS));
+		assertEquals(0, machine.retriesUsed());
+	}
+
+	@Test
+	void watchdogNeverActsInOtherScreensOrOnAnInitiallyEmptyInventory() {
+		machine.toggle();
+		for (int i = 0; i < 2000; i++) {
+			assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 0, false, false), SETTINGS));
+			assertEquals(NONE, machine.tick(inputWithOccupied(true, false, 34, false, false), SETTINGS));
+		}
+		assertEquals(0, machine.monitoringTicks());
+	}
+
+	@Test
+	void watchdogSurvivesThirtyMinutesOfSalesThenAnEntirelyStaleInventory() {
+		startTransfer(SETTINGS);
+		var open = input(true, false, true, true, false, true);
+		var full = input(true, true, true, false, false);
+		var empty = inputWithOccupied(true, true, 0, false, false);
+		int sales = 0;
+		for (int i = 0; i < 36_000 || machine.phase() != AutoSellStateMachine.Phase.POST_CLOSE_DELAY; i++) {
+			assertTrue(i < 36_100);
+			var frame = switch (machine.phase()) {
+				case WAITING_FOR_SCREEN, WAITING_FOR_BATCH, CLOSE_DELAY -> open;
+				case TRANSFERRING -> input(true, false, true, true, true);
+				default -> full;
+			};
+			var action = machine.tick(frame, SETTINGS);
+			if (action == CLOSE_SCREEN) sales++;
+			assertTrue(machine.isEnabled());
+		}
+		assertTrue(sales > 2000);
+		int remaining = machine.ticksRemaining() + AutoSellStateMachine.STALL_CHECK_TICKS - 1;
+		for (int i = 1; i < remaining; i++) {
+			assertEquals(NONE, machine.tick(empty, SETTINGS));
+		}
+		assertEquals(SEND_STALL_CHECK, machine.tick(empty, SETTINGS));
+		assertEquals(BEGIN_TRANSFER, machine.tick(open, SETTINGS));
+	}
+
+	@Test
+	void retriesForAnUnansweredWatchdogCheckRemainBounded() {
+		var settings = settings(1, 1, 100, 1, 2, 1, 1);
+		machine.toggle();
+		var partial = inputWithOccupied(true, true, 31, false, false);
+		for (int i = 1; i < AutoSellStateMachine.STALL_CHECK_TICKS; i++) {
+			machine.tick(partial, settings);
+		}
+		assertEquals(SEND_STALL_CHECK, machine.tick(partial, settings));
+		assertEquals(SCREEN_RETRY_SCHEDULED, machine.tick(partial, settings));
+		assertEquals(SEND_SELL_COMMAND, machine.tick(partial, settings));
+		assertEquals(AUTO_DISABLED, machine.tick(partial, settings));
+		assertFalse(machine.isEnabled());
+	}
+
+	@Test
 	void partialBatchTimesOutAndClosesWithoutReplayingRefilledSlots() {
 		AutoSellSettings settings = settings(100, 1, 2, 1, 1, 3, 2);
 		startTransfer(settings);
@@ -148,6 +231,22 @@ class AutoSellStateMachineTest {
 		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
 		assertEquals(NONE, machine.tick(input(true, true, true, false, false), settings));
 		assertEquals(SEND_SELL_COMMAND, machine.tick(input(true, true, true, false, false), settings));
+	}
+
+	@Test
+	void aStuckWindowGetsBoundedCloseRetriesWithoutSendingAnyMoreMoves() {
+		var settings = settings(2, 1, 100, 1, 2, 3, 1);
+		startTransfer(settings);
+		var open = input(true, false, true, true, false, true);
+		assertEquals(NONE, machine.tick(open, settings));
+		assertEquals(CLOSE_SCREEN, machine.tick(open, settings));
+		for (int i = 0; i < 5; i++) {
+			assertEquals(NONE, machine.tick(input(true, false, true, false, false), settings));
+		}
+		assertEquals(NONE, machine.tick(open, settings));
+		assertEquals(CLOSE_SCREEN, machine.tick(open, settings));
+		assertEquals(NONE, machine.tick(open, settings));
+		assertEquals(AUTO_DISABLED, machine.tick(open, settings));
 	}
 
 	@Test

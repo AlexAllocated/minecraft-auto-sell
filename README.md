@@ -6,12 +6,12 @@ It was built for a server whose operators explicitly permit this automation. Che
 
 ## Download
 
-Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.1.0.jar`. The similarly named sources JAR is for developers and is not needed.
+Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.1.1.jar`. The similarly named sources JAR is for developers and is not needed.
 
 ## Install
 
 1. Install Minecraft Java 26.2, [Fabric Loader 0.19.3 or newer](https://fabricmc.net/use/installer/), and a [Fabric API build for Minecraft 26.2](https://modrinth.com/mod/fabric-api).
-2. Remove the previous Auto Sell JAR, then copy the downloaded `autosell-1.1.0.jar` into the Minecraft `mods` directory.
+2. Remove the previous Auto Sell JAR, then copy the downloaded `autosell-1.1.1.jar` into the Minecraft `mods` directory.
 3. Join the server and press **F6** to enable Auto Sell. Press F6 again to disable it.
 
 The toggle appears under **Options > Controls > Key Binds > Auto Sell**, where it can be rebound. Auto Sell always starts disabled and resets to disabled after disconnecting.
@@ -40,7 +40,10 @@ The F7 diagnostic key appears alongside F6 under **Options > Controls > Key Bind
 
 - Only the 36 main inventory/hotbar slots are monitored and moved. Armor and offhand are untouched.
 - A sale starts when none of those 36 slots are empty. Partially filled stacks still count as occupied.
-- If the client stays at exactly 35/36 occupied slots for 5 seconds, the mod opens `/sell` to force a fresh server inventory sync. This recovers the reported case where one server-occupied slot is rendered empty; if the inventory is genuinely at 35/36, it safely sells that partial load instead.
+- At 35 occupied slots for five seconds, Auto Sell opens the sell menu to refresh the inventory. This also sells a genuine 35-slot load.
+- A second check covers invisible stacks even if the count stays below 35 or keeps changing. After 15 seconds of monitoring a nonempty inventory without a sale, Auto Sell opens the sell menu for a fresh count. After the first sale this works even if every slot appears empty. Other screens pause the timer.
+- If the refreshed count is below 35, Auto Sell closes the menu without moving anything. It waits a minute before another such check. A full inventory or the normal 35-slot check still takes priority.
+- Auto Sell waits for server menu data before choosing stacks. If the same sell window stays open after a close request, the mod retries closing it within the configured retry limit.
 - The mod only deposits into a standard chest-style screen whose plain title is exactly `Items verkaufen`.
 - The cursor must be empty. Auto Sell only clicks player slots in the same open menu. It reserves the bottom-right confirmation button even if that button loads late.
 - Like Shift-double-click, Auto Sell sends a quick move for each eligible stack in the same client tick. It can include different item types in one batch. It queues at most one stack per empty deposit slot.
@@ -99,7 +102,7 @@ JDK 25 is required. The included Gradle wrapper downloads the rest of the toolch
 ./gradlew build
 ```
 
-The installable JAR is written to `build/libs/autosell-1.1.0.jar`.
+The installable JAR is written to `build/libs/autosell-1.1.1.jar`.
 
 Pushing a version tag such as `v1.0.0` runs the release workflow. The workflow requires the tag to match `mod_version`, runs the full build and tests, creates a SHA-256 checksum, and publishes both files on a GitHub release.
 

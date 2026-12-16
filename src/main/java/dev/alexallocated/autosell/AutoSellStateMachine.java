@@ -1,6 +1,9 @@
 package dev.alexallocated.autosell;
 
 public final class AutoSellStateMachine {
+	static final int STALL_CHECK_TICKS = 15 * 20;
+	static final int PARTIAL_RECHECK_TICKS = 60 * 20;
+
 	public enum Phase {
 		DISABLED,
 		MONITORING,
@@ -10,6 +13,7 @@ public final class AutoSellStateMachine {
 		WAITING_FOR_BATCH,
 		CLOSE_DELAY,
 		WAITING_FOR_CLOSE,
+		WAITING_FOR_REFRESH_CLOSE,
 		POST_CLOSE_DELAY
 	}
 
@@ -17,6 +21,8 @@ public final class AutoSellStateMachine {
 		NONE,
 		SEND_SELL_COMMAND,
 		SEND_SELL_COMMAND_FOR_RESYNC,
+		SEND_STALL_CHECK,
+		CLOSE_REFRESH_ONLY,
 		BEGIN_TRANSFER,
 		SEND_BATCH,
 		BATCH_ACKNOWLEDGED,
@@ -46,11 +52,23 @@ public final class AutoSellStateMachine {
 	private int ticksRemaining;
 	private int retriesUsed;
 	private int nearFullTicks;
+	private int monitoringTicks;
+	private int checkAfterTicks = STALL_CHECK_TICKS;
+	private boolean checkingStall;
+	private boolean soldThisSession;
+
+	private void resetWatchdog() {
+		monitoringTicks = 0;
+		checkAfterTicks = STALL_CHECK_TICKS;
+		checkingStall = false;
+	}
 
 	public boolean toggle() {
 		enabled = !enabled;
 		armed = enabled;
 		closeSucceeded = false;
+		resetWatchdog();
+		soldThisSession = false;
 		phase = enabled ? Phase.MONITORING : Phase.DISABLED;
 		ticksRemaining = 0;
 		retriesUsed = 0;
@@ -62,6 +80,8 @@ public final class AutoSellStateMachine {
 		enabled = false;
 		armed = false;
 		closeSucceeded = false;
+		resetWatchdog();
+		soldThisSession = false;
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
 		retriesUsed = 0;
@@ -92,6 +112,10 @@ public final class AutoSellStateMachine {
 		return nearFullTicks;
 	}
 
+	public int monitoringTicks() {
+		return monitoringTicks;
+	}
+
 	public Action tick(Input input, AutoSellSettings settings) {
 		if (!enabled) {
 			return Action.NONE;
@@ -111,6 +135,7 @@ public final class AutoSellStateMachine {
 			case WAITING_FOR_BATCH -> waitForBatch(input, settings);
 			case CLOSE_DELAY -> waitToClose(input, settings);
 			case WAITING_FOR_CLOSE -> waitForClose(input, settings);
+			case WAITING_FOR_REFRESH_CLOSE -> waitForRefreshClose(input, settings);
 			case POST_CLOSE_DELAY -> waitAfterClose(input, settings);
 		};
 	}
@@ -127,33 +152,67 @@ public final class AutoSellStateMachine {
 			return Action.NONE;
 		}
 
-		if (!isNearFull(input)) {
-			armed = true;
-			retriesUsed = 0;
-			nearFullTicks = 0;
-			return Action.NONE;
-		}
-
 		armed = true;
 		retriesUsed = 0;
+		if (!isNearFull(input)) {
+			nearFullTicks = 0;
+		}
 		if (!input.normalGameplay()) {
 			return Action.NONE;
 		}
 
-		nearFullTicks++;
-		if (nearFullTicks >= settings.nearFullResyncTicks()) {
+		if (isNearFull(input) && ++nearFullTicks >= settings.nearFullResyncTicks()) {
 			armed = false;
 			nearFullTicks = 0;
 			startWaitingForScreen(settings);
 			return Action.SEND_SELL_COMMAND_FOR_RESYNC;
 		}
 
+		// Count time without a sale, independent of slot fluctuations. Even a
+		// completely empty client view can be stale after a successful transfer.
+		if ((soldThisSession || input.occupiedInventorySlots() > 0) && ++monitoringTicks >= checkAfterTicks) {
+			armed = false;
+			nearFullTicks = 0;
+			checkingStall = true;
+			startWaitingForScreen(settings);
+			return Action.SEND_STALL_CHECK;
+		}
+		return Action.NONE;
+	}
+
+	private Action acceptScreen(Input input, AutoSellSettings settings) {
+		if (checkingStall && !input.inventoryFull() && !isNearFull(input)) {
+			// A refresh must not turn a genuinely partial inventory into a sale.
+			closeSucceeded = false;
+			phase = Phase.WAITING_FOR_REFRESH_CLOSE;
+			ticksRemaining = settings.screenTimeoutTicks();
+			return Action.CLOSE_REFRESH_ONLY;
+		}
+		resetWatchdog();
+		return beginTransfer();
+	}
+
+	private Action waitForRefreshClose(Input input, AutoSellSettings settings) {
+		if (input.normalGameplay()) {
+			resetWatchdog();
+			checkAfterTicks = PARTIAL_RECHECK_TICKS;
+			retriesUsed = 0;
+			armed = true;
+			phase = Phase.POST_CLOSE_DELAY;
+			ticksRemaining = settings.postCloseDelayTicks();
+		} else if (input.matchingSellScreen() && --ticksRemaining <= 0) {
+			if (!claimRetry(settings)) {
+				return Action.AUTO_DISABLED;
+			}
+			ticksRemaining = settings.screenTimeoutTicks();
+			return Action.CLOSE_REFRESH_ONLY;
+		}
 		return Action.NONE;
 	}
 
 	private Action waitForScreen(Input input, AutoSellSettings settings) {
 		if (input.matchingSellScreen()) {
-			return beginTransfer();
+			return acceptScreen(input, settings);
 		}
 
 		ticksRemaining--;
@@ -166,10 +225,10 @@ public final class AutoSellStateMachine {
 
 	private Action waitToRetry(Input input, AutoSellSettings settings) {
 		if (input.matchingSellScreen()) {
-			return beginTransfer();
+			return acceptScreen(input, settings);
 		}
 
-		if (!input.inventoryFull() && !isNearFull(input)) {
+		if (!checkingStall && !input.inventoryFull() && !isNearFull(input)) {
 			retriesUsed = 0;
 			armed = true;
 			nearFullTicks = 0;
@@ -246,6 +305,7 @@ public final class AutoSellStateMachine {
 		if (ticksRemaining <= 0) {
 			closeSucceeded = input.transferSucceeded();
 			phase = Phase.WAITING_FOR_CLOSE;
+			ticksRemaining = settings.screenTimeoutTicks();
 			return Action.CLOSE_SCREEN;
 		}
 
@@ -253,7 +313,15 @@ public final class AutoSellStateMachine {
 	}
 
 	private Action waitForClose(Input input, AutoSellSettings settings) {
-		if (input.matchingSellScreen() || !input.normalGameplay()) {
+		if (input.matchingSellScreen() && --ticksRemaining <= 0) {
+			if (!claimRetry(settings)) {
+				return Action.AUTO_DISABLED;
+			}
+			closeSucceeded |= input.transferSucceeded();
+			ticksRemaining = settings.screenTimeoutTicks();
+			return Action.CLOSE_SCREEN;
+		}
+		if (!input.normalGameplay()) {
 			return Action.NONE;
 		}
 
@@ -262,13 +330,15 @@ public final class AutoSellStateMachine {
 		}
 
 		retriesUsed = 0;
+		soldThisSession = true;
+		resetWatchdog();
 		phase = Phase.POST_CLOSE_DELAY;
 		ticksRemaining = settings.postCloseDelayTicks();
 		return Action.NONE;
 	}
 
 	private Action waitAfterClose(Input input, AutoSellSettings settings) {
-		if (input.matchingSellScreen()) {
+		if (input.matchingSellScreen() && closeSucceeded) {
 			return beginTransfer();
 		}
 

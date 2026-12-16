@@ -7,6 +7,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
@@ -19,6 +20,7 @@ final class AutoSellController {
 	private final AutoSellSettings settings;
 	private final AutoSellDebugLog debugLog;
 	private SellTransfer transfer;
+	private ChestMenu refreshMenu;
 	private int batchSize;
 	private int batchesSent;
 	private long enabledAtNanos;
@@ -137,6 +139,9 @@ final class AutoSellController {
 				debugLog.event("sale_confirmed", fullSnapshot(client));
 				clearTransferTracking();
 			} else {
+				if (previousPhase == AutoSellStateMachine.Phase.WAITING_FOR_REFRESH_CLOSE) {
+					refreshMenu = null;
+				}
 				debugLog.event(
 						"phase_changed",
 						"from=" + previousPhase + " to=" + stateMachine.phase() + " " + shortSnapshot(client)
@@ -155,6 +160,15 @@ final class AutoSellController {
 				clearTransferTracking();
 				notify(player, "message.autosell.near_full_resync");
 				sendSellCommand(client, "near_full_resync");
+			}
+			case SEND_STALL_CHECK -> {
+				clearTransferTracking();
+				sendSellCommand(client, "inventory_watchdog");
+			}
+			case CLOSE_REFRESH_ONLY -> {
+				refreshMenu = ((ContainerScreen) client.gui.screen()).getMenu();
+				debugLog.event("refresh_only", fullSnapshot(client));
+				player.closeContainer();
 			}
 			case BEGIN_TRANSFER -> beginTransfer(client, (ContainerScreen) client.gui.screen(), player);
 			case SEND_BATCH -> sendBatch(client);
@@ -207,7 +221,10 @@ final class AutoSellController {
 		return client.gui.screen() instanceof ContainerScreen screen
 				&& settings.windowTitle().equals(screen.getTitle().getString())
 				&& screen.getMenu() == client.player.containerMenu
-				&& (transfer == null ? screen.getMenu().getCarried().isEmpty() : transfer.matches(screen.getMenu()))
+				&& (refreshMenu == null || screen.getMenu() == refreshMenu)
+				&& (transfer == null
+						? screen.getMenu().getCarried().isEmpty() && SellTransfer.ready(screen.getMenu())
+						: transfer.matches(screen.getMenu()))
 				&& client.getConnection() != null;
 	}
 
@@ -253,6 +270,7 @@ final class AutoSellController {
 
 	private void clearTransferTracking() {
 		transfer = null;
+		refreshMenu = null;
 		transferClicksSent = 0;
 		batchesSent = 0;
 		transferStartedAtTick = -1;
@@ -349,6 +367,7 @@ final class AutoSellController {
 				+ " phase=" + stateMachine.phase()
 				+ " ticksRemaining=" + stateMachine.ticksRemaining()
 				+ " nearFullTicks=" + stateMachine.nearFullTicks()
+				+ " monitoringTicks=" + stateMachine.monitoringTicks()
 				+ " retriesUsed=" + stateMachine.retriesUsed()
 				+ " occupied=" + occupiedSlots + "/" + InventoryOccupancy.MAIN_INVENTORY_SIZE
 				+ " normalGameplay=" + normalGameplay

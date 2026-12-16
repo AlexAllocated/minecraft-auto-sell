@@ -74,6 +74,17 @@ class SellTransferTest {
 	}
 
 	@Test
+	void waitsForInitialMenuDataBeforeReadingApparentlyEmptyPlayerSlots() {
+		menu.getSlot(26).set(ItemStack.EMPTY);
+		assertFalse(SellTransfer.ready(menu));
+		menu.getSlot(26).set(new ItemStack(Items.EMERALD));
+		assertTrue(SellTransfer.ready(menu));
+		menu.getSlot(26).set(ItemStack.EMPTY);
+		menu.incrementStateId();
+		assertTrue(SellTransfer.ready(menu));
+	}
+
+	@Test
 	void partialUpdatesAndButtonChangesCannotAcknowledgeOrReplayABatch() {
 		menu.getSlot(26).set(ItemStack.EMPTY);
 		SellTransfer transfer = new SellTransfer(menu, inventory);
