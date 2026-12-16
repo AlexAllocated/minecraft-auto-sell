@@ -154,7 +154,7 @@ final class AutoSellController {
 			}
 			case SEND_SELL_COMMAND -> {
 				clearTransferTracking();
-				sendSellCommand(client, "inventory_full");
+				sendSellCommand(client, stateMachine.retriesUsed() > 0 ? "retry" : "inventory_full");
 			}
 			case SEND_SELL_COMMAND_FOR_RESYNC -> {
 				clearTransferTracking();
@@ -201,18 +201,17 @@ final class AutoSellController {
 						settings.maxRetries()
 				);
 			}
-			case AUTO_DISABLED -> {
+			case AUTO_DISABLED, REFRESH_LIMIT_REACHED -> {
 				debugLog.event(
 						"automatic_disable",
-						"settings=" + quoted(settings.toString()) + " " + fullSnapshot(client)
+						"reason=" + action + " settings=" + quoted(settings.toString()) + " " + fullSnapshot(client)
 				);
 				clearTransferTracking();
-				notify(
-						player,
-						"message.autosell.auto_disabled",
-						settings.maxRetries(),
-						AutoSellDebugLog.RELATIVE_PATH
-				);
+				if (action == AutoSellStateMachine.Action.REFRESH_LIMIT_REACHED) {
+					notify(player, "message.autosell.refresh_limit", stateMachine.failedRefreshes());
+				} else {
+					notify(player, "message.autosell.auto_disabled", settings.maxRetries(), AutoSellDebugLog.RELATIVE_PATH);
+				}
 			}
 		}
 	}
@@ -368,6 +367,7 @@ final class AutoSellController {
 				+ " ticksRemaining=" + stateMachine.ticksRemaining()
 				+ " nearFullTicks=" + stateMachine.nearFullTicks()
 				+ " monitoringTicks=" + stateMachine.monitoringTicks()
+				+ " failedRefreshes=" + stateMachine.failedRefreshes()
 				+ " retriesUsed=" + stateMachine.retriesUsed()
 				+ " occupied=" + occupiedSlots + "/" + InventoryOccupancy.MAIN_INVENTORY_SIZE
 				+ " normalGameplay=" + normalGameplay

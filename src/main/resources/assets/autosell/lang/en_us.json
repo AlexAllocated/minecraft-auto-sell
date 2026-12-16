@@ -13,5 +13,6 @@
   "message.autosell.auto_disabled": "Auto Sell recovery limit reached (%s retries); attach %s when reporting this problem, then use the toggle key to enable it again",
   "message.autosell.no_progress": "Auto Sell: no items moved; closing this sell window",
   "message.autosell.batch_reduced": "Auto Sell received an incomplete batch. Future batches will move up to %s stacks until you toggle Auto Sell again.",
-  "message.autosell.rate": "Auto Sell deposited %s items in %s seconds (about %s items/hour)."
+  "message.autosell.rate": "Auto Sell deposited %s items in %s seconds (about %s items/hour).",
+  "message.autosell.refresh_limit": "Auto Sell stopped after %s consecutive refreshes without a deposit. Check your farm, then use the toggle key to restart."
 }

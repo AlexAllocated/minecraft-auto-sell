@@ -1,20 +1,32 @@
 # Auto Sell
 
-Auto Sell is a client-only Fabric mod for Minecraft Java 26.2. When enabled, it waits until the main inventory and hotbar are full, opens an approved server sell menu with `/sell`, shift-clicks the inventory into that menu, and closes it to complete the sale. It can also refresh an inventory stuck at 35/36 occupied slots when a delayed server update makes one occupied slot look empty.
+Auto Sell is a client-only Fabric mod for Minecraft Java 26.2. When enabled, it waits until the main inventory and hotbar are full, opens an approved server sell menu with `/sell`, shift-clicks the inventory into that menu, and closes it to complete the sale. If the client misses an inventory update, Auto Sell uses the sell window to refresh the visible slots. By default it stops after three consecutive refreshes without a deposit.
 
 It was built for a server whose operators explicitly permit this automation. Check the rules before using it elsewhere.
 
 ## Download
 
-Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.1.1.jar`. The similarly named sources JAR is for developers and is not needed.
+Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.1.2.jar`. The similarly named sources JAR is for developers and is not needed.
 
 ## Install
 
 1. Install Minecraft Java 26.2, [Fabric Loader 0.19.3 or newer](https://fabricmc.net/use/installer/), and a [Fabric API build for Minecraft 26.2](https://modrinth.com/mod/fabric-api).
-2. Remove the previous Auto Sell JAR, then copy the downloaded `autosell-1.1.1.jar` into the Minecraft `mods` directory.
+2. Remove the previous Auto Sell JAR, then copy the downloaded `autosell-1.1.2.jar` into the Minecraft `mods` directory.
 3. Join the server and press **F6** to enable Auto Sell. Press F6 again to disable it.
 
 The toggle appears under **Options > Controls > Key Binds > Auto Sell**, where it can be rebound. Auto Sell always starts disabled and resets to disabled after disconnecting.
+
+## Refresh settings
+
+Launch Minecraft once after upgrading. Auto Sell adds the new fields to `config/autosell.json` and keeps your existing timing and batch settings. Close Minecraft before editing the file, then start it again.
+
+- `stallCheckTicks` controls the first fallback check. The default is 300 ticks (15 seconds).
+- `partialRecheckTicks` controls the wait after a refresh finds fewer than 35 occupied slots. The default is 1,200 ticks (60 seconds).
+- `maxFailedRefreshes` stops Auto Sell on the specified number of consecutive refreshes without a deposit. The default is 3. Check your farm and press **F6** to restart.
+
+For example, use `600` and `2400` for the two timers to check after 30 seconds and wait two minutes between empty checks. The existing 35-slot timer (`nearFullResyncTicks`) can still trigger an earlier refresh. Full inventories sell immediately.
+
+A successful deposit followed by closing the window clears the streak. Opening and closing an empty window, changes to the visible slot count, and repeated attempts to close the same window cannot reset it. A refresh that times out counts once even if the menu arrives late. The normal retry limit still applies to technical failures.
 
 ## Measuring transfer speed
 
@@ -51,7 +63,7 @@ The F7 diagnostic key appears alongside F6 under **Options > Controls > Key Bind
 - After the final batch, Auto Sell waits three ticks before closing and three ticks after the screen closes. It can start the next sale immediately after that if the inventory is full again.
 - If a batch times out, the mod closes the window with any items deposited and halves the batch size for later sales, down to one stack. It never repeats clicks on potentially refilled slots in the same batch. Toggle Auto Sell off and on to restore the configured size.
 - A failed window open, interrupted transfer, or no-progress transfer is recovered automatically after 3 seconds; a window that opens late during that delay is accepted without sending a duplicate command.
-- After five failed recovery attempts without a successful sale, Auto Sell disables itself and must be enabled manually with F6. This limits repeated commands when the server is unresponsive.
+- The separate recovery limit allows five retries for technical failures by default. An unsuccessful refresh can also reach the refresh limit first.
 - If another screen opens, the mod leaves it alone and waits for normal gameplay before retrying.
 
 Try the first run with disposable items while watching the client. The server controls the final transaction behavior.
@@ -62,10 +74,13 @@ The mod creates `config/autosell.json` after the game starts:
 
 ```json
 {
-  "configVersion": 2,
+  "configVersion": 3,
   "windowTitle": "Items verkaufen",
   "screenTimeoutTicks": 100,
   "nearFullResyncTicks": 100,
+  "stallCheckTicks": 300,
+  "partialRecheckTicks": 1200,
+  "maxFailedRefreshes": 3,
   "batchSize": 26,
   "clickDelayTicks": 1,
   "clickAckTimeoutTicks": 100,
@@ -80,19 +95,22 @@ Timing values use client game ticks, normally 20 per second.
 
 | Property | Default | Meaning |
 | --- | ---: | --- |
-| `configVersion` | `2` | Internal config schema version used to migrate older defaults. Leave this value unchanged. |
+| `configVersion` | `3` | Internal config schema version used to migrate older defaults. Leave this value unchanged. |
 | `windowTitle` | `Items verkaufen` | Exact plain title required before the mod will treat a container as the sell menu. |
 | `screenTimeoutTicks` | `100` | Wait up to 5 seconds for `/sell` to open the menu. |
 | `nearFullResyncTicks` | `100` | Open `/sell` after exactly 35/36 slots remain occupied for this long (5 seconds) to refresh a possibly invisible slot. |
+| `stallCheckTicks` | `300` | First fallback interval in ticks (15 seconds). |
+| `partialRecheckTicks` | `1200` | Fallback interval after an unsuccessful refresh (60 seconds). |
+| `maxFailedRefreshes` | `3` | Consecutive unsuccessful refreshes before automatic shutdown. |
 | `batchSize` | `26` | Maximum stacks per batch, from 1 to 36. Set to 1 for one server-confirmed move at a time. |
 | `clickDelayTicks` | `1` | Ticks between confirmation of a batch and the next batch in the same window. |
 | `clickAckTimeoutTicks` | `100` | Wait up to 5 seconds for all requested items to appear in the sell menu before reducing the batch size. |
 | `closeDelayTicks` | `3` | Wait 150 ms before closing after the last batch or a timeout. |
 | `postCloseDelayTicks` | `3` | Wait 150 ms after returning to gameplay before checking inventory again. |
 | `retryDelayTicks` | `60` | Wait 3 seconds before a recovery attempt. |
-| `maxRetries` | `5` | Disable Auto Sell after this many unsuccessful recovery attempts; `0` disables automatic recovery. |
+| `maxRetries` | `5` | Number of retries for technical failures. Set to `0` to disable retries. |
 
-Auto Sell updates `config/autosell.json` on launch. Version 1.1.0 adds `batchSize` and changes the former 10-tick defaults for both close delays to 3 ticks. Other positive timing values are preserved. To keep a 10-tick delay, set it again after upgrading. Restart Minecraft after editing the file.
+The refresh intervals and `maxFailedRefreshes` must be positive whole numbers. Missing values, zero, and negative values revert to their defaults.
 
 ## Build
 
@@ -102,7 +120,7 @@ JDK 25 is required. The included Gradle wrapper downloads the rest of the toolch
 ./gradlew build
 ```
 
-The installable JAR is written to `build/libs/autosell-1.1.1.jar`.
+The installable JAR is written to `build/libs/autosell-1.1.2.jar`.
 
 Pushing a version tag such as `v1.0.0` runs the release workflow. The workflow requires the tag to match `mod_version`, runs the full build and tests, creates a SHA-256 checksum, and publishes both files on a GitHub release.
 

@@ -97,7 +97,7 @@ class AutoSellStateMachineTest {
 	@Test
 	void watchdogStillFiresWhenFlickeringSlotCountsKeepResettingNearFullTimer() {
 		machine.toggle();
-		for (int i = 1; i < AutoSellStateMachine.STALL_CHECK_TICKS; i++) {
+		for (int i = 1; i < SETTINGS.stallCheckTicks(); i++) {
 			assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 34 + i % 2, false, false), SETTINGS));
 		}
 		assertEquals(SEND_STALL_CHECK, machine.tick(inputWithOccupied(true, true, 32, false, false), SETTINGS));
@@ -110,13 +110,13 @@ class AutoSellStateMachineTest {
 	void genuinePartialInventoryIsLeftAloneAndRechecksBackOff() {
 		machine.toggle();
 		var partial = inputWithOccupied(true, true, 33, false, false);
-		for (int i = 1; i < AutoSellStateMachine.STALL_CHECK_TICKS; i++) {
+		for (int i = 1; i < SETTINGS.stallCheckTicks(); i++) {
 			assertEquals(NONE, machine.tick(partial, SETTINGS));
 		}
 		assertEquals(SEND_STALL_CHECK, machine.tick(partial, SETTINGS));
 		assertEquals(CLOSE_REFRESH_ONLY, machine.tick(inputWithOccupied(true, false, 33, true, true), SETTINGS));
 		assertEquals(NONE, machine.tick(partial, SETTINGS));
-		for (int i = 1; i < SETTINGS.postCloseDelayTicks() + AutoSellStateMachine.PARTIAL_RECHECK_TICKS - 1; i++) {
+		for (int i = 1; i < SETTINGS.postCloseDelayTicks() + SETTINGS.partialRecheckTicks() - 1; i++) {
 			assertEquals(NONE, machine.tick(partial, SETTINGS));
 		}
 		assertEquals(SEND_STALL_CHECK, machine.tick(partial, SETTINGS));
@@ -152,7 +152,7 @@ class AutoSellStateMachineTest {
 			assertTrue(machine.isEnabled());
 		}
 		assertTrue(sales > 2000);
-		int remaining = machine.ticksRemaining() + AutoSellStateMachine.STALL_CHECK_TICKS - 1;
+		int remaining = machine.ticksRemaining() + SETTINGS.stallCheckTicks() - 1;
 		for (int i = 1; i < remaining; i++) {
 			assertEquals(NONE, machine.tick(empty, SETTINGS));
 		}
@@ -165,7 +165,7 @@ class AutoSellStateMachineTest {
 		var settings = settings(1, 1, 100, 1, 2, 1, 1);
 		machine.toggle();
 		var partial = inputWithOccupied(true, true, 31, false, false);
-		for (int i = 1; i < AutoSellStateMachine.STALL_CHECK_TICKS; i++) {
+		for (int i = 1; i < SETTINGS.stallCheckTicks(); i++) {
 			machine.tick(partial, settings);
 		}
 		assertEquals(SEND_STALL_CHECK, machine.tick(partial, settings));
@@ -393,6 +393,9 @@ class AutoSellStateMachineTest {
 				"Items verkaufen",
 				screenTimeoutTicks,
 				nearFullResyncTicks,
+				SETTINGS.stallCheckTicks(),
+				SETTINGS.partialRecheckTicks(),
+				SETTINGS.maxFailedRefreshes(),
 				AutoSellSettings.DEFAULT_BATCH_SIZE,
 				clickDelayTicks,
 				clickAckTimeoutTicks,

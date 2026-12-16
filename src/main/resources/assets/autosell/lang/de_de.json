@@ -13,5 +13,6 @@
   "message.autosell.auto_disabled": "Wiederherstellungsgrenze erreicht (%s Versuche); beim Melden %s anhängen und danach die Umschalttaste erneut drücken",
   "message.autosell.no_progress": "Automatischer Verkauf: Keine Gegenstände verschoben; Verkaufsfenster wird geschlossen",
   "message.autosell.batch_reduced": "Der Server hat nicht alle Stapel bestätigt. Bis zum erneuten Einschalten verschiebt Auto Sell höchstens %s Stapel auf einmal.",
-  "message.autosell.rate": "Auto Sell hat in %2$s Sekunden %1$s Gegenstände eingelagert (ca. %3$s pro Stunde)."
+  "message.autosell.rate": "Auto Sell hat in %2$s Sekunden %1$s Gegenstände eingelagert (ca. %3$s pro Stunde).",
+  "message.autosell.refresh_limit": "Auto Sell ist aus. Bei %s Inventaraktualisierungen in Folge wurden keine Gegenstände verschoben. Prüfe deine Farm und schalte Auto Sell wieder ein."
 }

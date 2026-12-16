@@ -1,8 +1,9 @@
 package dev.alexallocated.autosell;
 
 public final class AutoSellStateMachine {
-	static final int STALL_CHECK_TICKS = 15 * 20;
-	static final int PARTIAL_RECHECK_TICKS = 60 * 20;
+	// A late menu can arrive during the retry delay. Each refresh command
+	// contributes at most one failure, even when that late menu is empty.
+	private enum Refresh { NONE, PENDING, COUNTED }
 
 	public enum Phase {
 		DISABLED,
@@ -30,6 +31,7 @@ public final class AutoSellStateMachine {
 		CLOSE_SCREEN,
 		SCREEN_RETRY_SCHEDULED,
 		TRANSFER_RETRY_SCHEDULED,
+		REFRESH_LIMIT_REACHED,
 		AUTO_DISABLED
 	}
 
@@ -53,14 +55,13 @@ public final class AutoSellStateMachine {
 	private int retriesUsed;
 	private int nearFullTicks;
 	private int monitoringTicks;
-	private int checkAfterTicks = STALL_CHECK_TICKS;
-	private boolean checkingStall;
+	private int failedRefreshes;
+	private Refresh refresh = Refresh.NONE;
 	private boolean soldThisSession;
 
 	private void resetWatchdog() {
 		monitoringTicks = 0;
-		checkAfterTicks = STALL_CHECK_TICKS;
-		checkingStall = false;
+		refresh = Refresh.NONE;
 	}
 
 	public boolean toggle() {
@@ -68,6 +69,7 @@ public final class AutoSellStateMachine {
 		armed = enabled;
 		closeSucceeded = false;
 		resetWatchdog();
+		failedRefreshes = 0;
 		soldThisSession = false;
 		phase = enabled ? Phase.MONITORING : Phase.DISABLED;
 		ticksRemaining = 0;
@@ -81,6 +83,7 @@ public final class AutoSellStateMachine {
 		armed = false;
 		closeSucceeded = false;
 		resetWatchdog();
+		failedRefreshes = 0;
 		soldThisSession = false;
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
@@ -98,6 +101,10 @@ public final class AutoSellStateMachine {
 
 	public int retriesUsed() {
 		return retriesUsed;
+	}
+
+	public int failedRefreshes() {
+		return failedRefreshes;
 	}
 
 	public boolean isArmed() {
@@ -145,7 +152,7 @@ public final class AutoSellStateMachine {
 			nearFullTicks = 0;
 			if (armed && input.normalGameplay()) {
 				armed = false;
-				startWaitingForScreen(settings);
+				startWaitingForScreen(settings, false);
 				return Action.SEND_SELL_COMMAND;
 			}
 
@@ -164,38 +171,40 @@ public final class AutoSellStateMachine {
 		if (isNearFull(input) && ++nearFullTicks >= settings.nearFullResyncTicks()) {
 			armed = false;
 			nearFullTicks = 0;
-			startWaitingForScreen(settings);
+			startWaitingForScreen(settings, true);
 			return Action.SEND_SELL_COMMAND_FOR_RESYNC;
 		}
 
 		// Count time without a sale, independent of slot fluctuations. Even a
 		// completely empty client view can be stale after a successful transfer.
+		int checkAfterTicks = failedRefreshes == 0 ? settings.stallCheckTicks() : settings.partialRecheckTicks();
 		if ((soldThisSession || input.occupiedInventorySlots() > 0) && ++monitoringTicks >= checkAfterTicks) {
 			armed = false;
 			nearFullTicks = 0;
-			checkingStall = true;
-			startWaitingForScreen(settings);
+			startWaitingForScreen(settings, true);
 			return Action.SEND_STALL_CHECK;
 		}
 		return Action.NONE;
 	}
 
 	private Action acceptScreen(Input input, AutoSellSettings settings) {
-		if (checkingStall && !input.inventoryFull() && !isNearFull(input)) {
+		if (refresh != Refresh.NONE && !input.inventoryFull() && !isNearFull(input)) {
 			// A refresh must not turn a genuinely partial inventory into a sale.
 			closeSucceeded = false;
 			phase = Phase.WAITING_FOR_REFRESH_CLOSE;
 			ticksRemaining = settings.screenTimeoutTicks();
 			return Action.CLOSE_REFRESH_ONLY;
 		}
-		resetWatchdog();
+		monitoringTicks = 0;
 		return beginTransfer();
 	}
 
 	private Action waitForRefreshClose(Input input, AutoSellSettings settings) {
 		if (input.normalGameplay()) {
+			if (recordFailedRefresh(settings)) {
+				return Action.REFRESH_LIMIT_REACHED;
+			}
 			resetWatchdog();
-			checkAfterTicks = PARTIAL_RECHECK_TICKS;
 			retriesUsed = 0;
 			armed = true;
 			phase = Phase.POST_CLOSE_DELAY;
@@ -228,7 +237,7 @@ public final class AutoSellStateMachine {
 			return acceptScreen(input, settings);
 		}
 
-		if (!checkingStall && !input.inventoryFull() && !isNearFull(input)) {
+		if (refresh == Refresh.NONE && !input.inventoryFull() && !isNearFull(input)) {
 			retriesUsed = 0;
 			armed = true;
 			nearFullTicks = 0;
@@ -241,7 +250,7 @@ public final class AutoSellStateMachine {
 		}
 
 		if (ticksRemaining <= 0 && input.normalGameplay()) {
-			startWaitingForScreen(settings);
+			startWaitingForScreen(settings, refresh != Refresh.NONE);
 			return Action.SEND_SELL_COMMAND;
 		}
 
@@ -330,6 +339,7 @@ public final class AutoSellStateMachine {
 		}
 
 		retriesUsed = 0;
+		failedRefreshes = 0;
 		soldThisSession = true;
 		resetWatchdog();
 		phase = Phase.POST_CLOSE_DELAY;
@@ -362,12 +372,28 @@ public final class AutoSellStateMachine {
 		return Action.BEGIN_TRANSFER;
 	}
 
-	private void startWaitingForScreen(AutoSellSettings settings) {
+	private void startWaitingForScreen(AutoSellSettings settings, boolean isRefresh) {
+		refresh = isRefresh ? Refresh.PENDING : Refresh.NONE;
 		phase = Phase.WAITING_FOR_SCREEN;
 		ticksRemaining = settings.screenTimeoutTicks();
 	}
 
+	private boolean recordFailedRefresh(AutoSellSettings settings) {
+		if (refresh != Refresh.PENDING) {
+			return false;
+		}
+		refresh = Refresh.COUNTED;
+		if (++failedRefreshes < settings.maxFailedRefreshes()) {
+			return false;
+		}
+		disableAutomatically();
+		return true;
+	}
+
 	private Action scheduleRetry(Action action, AutoSellSettings settings) {
+		if (recordFailedRefresh(settings)) {
+			return Action.REFRESH_LIMIT_REACHED;
+		}
 		if (!claimRetry(settings)) {
 			return Action.AUTO_DISABLED;
 		}

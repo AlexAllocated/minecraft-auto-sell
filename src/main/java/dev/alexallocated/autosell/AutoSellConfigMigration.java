@@ -1,7 +1,7 @@
 package dev.alexallocated.autosell;
 
 public final class AutoSellConfigMigration {
-	public static final int CURRENT_VERSION = 2;
+	public static final int CURRENT_VERSION = 3;
 	private static final int LEGACY_DEFAULT_CLICK_DELAY_TICKS = 3;
 	private static final int LEGACY_CLOSE_TICKS = 10;
 

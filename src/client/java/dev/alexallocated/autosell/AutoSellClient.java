@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 
@@ -21,7 +22,9 @@ public final class AutoSellClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
-		AutoSellSettings settings = AutoSellConfigStore.load();
+		AutoSellSettings settings = AutoSellConfigStore.load(
+				FabricLoader.getInstance().getConfigDir().resolve("autosell.json")
+		);
 		debugLog = AutoSellDebugLog.create(settings);
 		controller = new AutoSellController(settings, debugLog);
 		toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
