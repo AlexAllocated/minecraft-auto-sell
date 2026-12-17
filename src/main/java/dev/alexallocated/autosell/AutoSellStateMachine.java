@@ -38,8 +38,7 @@ public final class AutoSellStateMachine {
 	public record Input(
 			boolean inWorld,
 			boolean normalGameplay,
-			boolean inventoryFull,
-			int occupiedInventorySlots,
+			InventoryOccupancy inventory,
 			boolean matchingSellScreen,
 			boolean hasNextBatch,
 			boolean transferSucceeded,
@@ -53,14 +52,15 @@ public final class AutoSellStateMachine {
 	private Phase phase = Phase.DISABLED;
 	private int ticksRemaining;
 	private int retriesUsed;
-	private int nearFullTicks;
-	private int monitoringTicks;
+	private int idleTicks;
+	private int peakItems;
 	private int failedRefreshes;
 	private Refresh refresh = Refresh.NONE;
 	private boolean soldThisSession;
 
 	private void resetWatchdog() {
-		monitoringTicks = 0;
+		idleTicks = 0;
+		peakItems = -1;
 		refresh = Refresh.NONE;
 	}
 
@@ -74,7 +74,6 @@ public final class AutoSellStateMachine {
 		phase = enabled ? Phase.MONITORING : Phase.DISABLED;
 		ticksRemaining = 0;
 		retriesUsed = 0;
-		nearFullTicks = 0;
 		return enabled;
 	}
 
@@ -88,7 +87,6 @@ public final class AutoSellStateMachine {
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
 		retriesUsed = 0;
-		nearFullTicks = 0;
 	}
 
 	public boolean isEnabled() {
@@ -115,12 +113,12 @@ public final class AutoSellStateMachine {
 		return ticksRemaining;
 	}
 
-	public int nearFullTicks() {
-		return nearFullTicks;
+	public int idleTicks() {
+		return idleTicks;
 	}
 
-	public int monitoringTicks() {
-		return monitoringTicks;
+	public int peakItems() {
+		return peakItems;
 	}
 
 	public Action tick(Input input, AutoSellSettings settings) {
@@ -148,54 +146,56 @@ public final class AutoSellStateMachine {
 	}
 
 	private Action monitor(Input input, AutoSellSettings settings) {
-		if (input.inventoryFull()) {
-			nearFullTicks = 0;
-			if (armed && input.normalGameplay()) {
+		if (!input.normalGameplay()) {
+			return Action.NONE;
+		}
+		InventoryOccupancy inventory = input.inventory();
+		if (inventory.isFull()) {
+			if (armed) {
 				armed = false;
 				startWaitingForScreen(settings, false);
 				return Action.SEND_SELL_COMMAND;
 			}
-
 			return Action.NONE;
 		}
 
 		armed = true;
 		retriesUsed = 0;
-		if (!isNearFull(input)) {
-			nearFullTicks = 0;
-		}
-		if (!input.normalGameplay()) {
+		// An empty view can also be stale after a sale. Never start checking
+		// an empty inventory just because the player enabled the mod.
+		if (!soldThisSession && inventory.totalItems() == 0) {
 			return Action.NONE;
 		}
 
-		if (isNearFull(input) && ++nearFullTicks >= settings.nearFullResyncTicks()) {
-			armed = false;
-			nearFullTicks = 0;
-			startWaitingForScreen(settings, true);
-			return Action.SEND_SELL_COMMAND_FOR_RESYNC;
+		// Include pickups into existing stacks. A stack disappearing and
+		// reappearing, or splitting one, must not keep postponing recovery.
+		if (peakItems < 0) {
+			peakItems = inventory.totalItems();
+		} else if (inventory.totalItems() > peakItems) {
+			peakItems = inventory.totalItems();
+			idleTicks = 0;
+			return Action.NONE;
 		}
 
-		// Count time without a sale, independent of slot fluctuations. Even a
-		// completely empty client view can be stale after a successful transfer.
+		idleTicks++;
+		boolean nearFull = inventory.isAtLeastNearFull() && idleTicks >= settings.nearFullResyncTicks();
 		int checkAfterTicks = failedRefreshes == 0 ? settings.stallCheckTicks() : settings.partialRecheckTicks();
-		if ((soldThisSession || input.occupiedInventorySlots() > 0) && ++monitoringTicks >= checkAfterTicks) {
+		if (nearFull || idleTicks >= checkAfterTicks) {
 			armed = false;
-			nearFullTicks = 0;
 			startWaitingForScreen(settings, true);
-			return Action.SEND_STALL_CHECK;
+			return nearFull ? Action.SEND_SELL_COMMAND_FOR_RESYNC : Action.SEND_STALL_CHECK;
 		}
 		return Action.NONE;
 	}
 
 	private Action acceptScreen(Input input, AutoSellSettings settings) {
-		if (refresh != Refresh.NONE && !input.inventoryFull() && !isNearFull(input)) {
+		if (refresh != Refresh.NONE && !input.inventory().isAtLeastNearFull()) {
 			// A refresh must not turn a genuinely partial inventory into a sale.
 			closeSucceeded = false;
 			phase = Phase.WAITING_FOR_REFRESH_CLOSE;
 			ticksRemaining = settings.screenTimeoutTicks();
 			return Action.CLOSE_REFRESH_ONLY;
 		}
-		monitoringTicks = 0;
 		return beginTransfer();
 	}
 
@@ -237,10 +237,12 @@ public final class AutoSellStateMachine {
 			return acceptScreen(input, settings);
 		}
 
-		if (refresh == Refresh.NONE && !input.inventoryFull() && !isNearFull(input)) {
+		// If an ordinary sale lost its full inventory, resume monitoring.
+		// A partial load must first go idle before we start a refresh.
+		if (refresh == Refresh.NONE && !input.inventory().isFull()) {
 			retriesUsed = 0;
 			armed = true;
-			nearFullTicks = 0;
+			resetWatchdog();
 			phase = Phase.MONITORING;
 			return Action.NONE;
 		}
@@ -419,10 +421,5 @@ public final class AutoSellStateMachine {
 		armed = false;
 		phase = Phase.DISABLED;
 		ticksRemaining = 0;
-		nearFullTicks = 0;
-	}
-
-	private boolean isNearFull(Input input) {
-		return input.occupiedInventorySlots() == InventoryOccupancy.MAIN_INVENTORY_SIZE - 1;
 	}
 }

@@ -68,12 +68,13 @@ class AutoSellStateMachineTest {
 	}
 
 	@Test
-	void nearFullDwellResetsWhenMoreThanOneSlotIsEmpty() {
+	void fillingNewSlotsRestartsTheIdleTimer() {
 		AutoSellSettings settings = settings(100, 2, 1, 100, 10, 10, 60, 5);
 		machine.toggle();
 
-		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 33, false, false), settings));
 		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 34, false, false), settings));
+		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
 		assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
 		assertEquals(SEND_SELL_COMMAND_FOR_RESYNC,
 				machine.tick(inputWithOccupied(true, true, 35, false, false), settings));
@@ -95,10 +96,10 @@ class AutoSellStateMachineTest {
 	}
 
 	@Test
-	void watchdogStillFiresWhenFlickeringSlotCountsKeepResettingNearFullTimer() {
+	void watchdogStillFiresWhenStacksKeepDisappearingAndReappearing() {
 		machine.toggle();
 		for (int i = 1; i < SETTINGS.stallCheckTicks(); i++) {
-			assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 34 + i % 2, false, false), SETTINGS));
+			assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 31 + i % 2, false, false), SETTINGS));
 		}
 		assertEquals(SEND_STALL_CHECK, machine.tick(inputWithOccupied(true, true, 32, false, false), SETTINGS));
 		assertEquals(NONE, machine.tick(inputWithOccupied(true, false, 32, false, false), SETTINGS));
@@ -109,12 +110,12 @@ class AutoSellStateMachineTest {
 	@Test
 	void genuinePartialInventoryIsLeftAloneAndRechecksBackOff() {
 		machine.toggle();
-		var partial = inputWithOccupied(true, true, 33, false, false);
+		var partial = inputWithOccupied(true, true, 32, false, false);
 		for (int i = 1; i < SETTINGS.stallCheckTicks(); i++) {
 			assertEquals(NONE, machine.tick(partial, SETTINGS));
 		}
 		assertEquals(SEND_STALL_CHECK, machine.tick(partial, SETTINGS));
-		assertEquals(CLOSE_REFRESH_ONLY, machine.tick(inputWithOccupied(true, false, 33, true, true), SETTINGS));
+		assertEquals(CLOSE_REFRESH_ONLY, machine.tick(inputWithOccupied(true, false, 32, true, true), SETTINGS));
 		assertEquals(NONE, machine.tick(partial, SETTINGS));
 		for (int i = 1; i < SETTINGS.postCloseDelayTicks() + SETTINGS.partialRecheckTicks() - 1; i++) {
 			assertEquals(NONE, machine.tick(partial, SETTINGS));
@@ -130,7 +131,7 @@ class AutoSellStateMachineTest {
 			assertEquals(NONE, machine.tick(inputWithOccupied(true, true, 0, false, false), SETTINGS));
 			assertEquals(NONE, machine.tick(inputWithOccupied(true, false, 34, false, false), SETTINGS));
 		}
-		assertEquals(0, machine.monitoringTicks());
+		assertEquals(0, machine.idleTicks());
 	}
 
 	@Test
@@ -455,8 +456,7 @@ class AutoSellStateMachineTest {
 		return new AutoSellStateMachine.Input(
 				inWorld,
 				normalGameplay,
-				inventoryFull,
-				inventoryFull ? InventoryOccupancy.MAIN_INVENTORY_SIZE : 0,
+				inventoryFull ? new InventoryOccupancy(36, 36 * 64) : InventoryOccupancy.EMPTY,
 				matchingScreen,
 				hasNextBatch,
 				transferSucceeded,
@@ -474,8 +474,7 @@ class AutoSellStateMachineTest {
 		return new AutoSellStateMachine.Input(
 				inWorld,
 				normalGameplay,
-				occupiedInventorySlots == InventoryOccupancy.MAIN_INVENTORY_SIZE,
-				occupiedInventorySlots,
+				new InventoryOccupancy(occupiedInventorySlots, occupiedInventorySlots * 64),
 				matchingScreen,
 				hasNextBatch,
 				false,

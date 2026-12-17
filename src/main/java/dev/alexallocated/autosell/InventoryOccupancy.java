@@ -1,19 +1,34 @@
 package dev.alexallocated.autosell;
 
+import net.minecraft.world.item.ItemStack;
+
 import java.util.List;
 
-public final class InventoryOccupancy {
+public record InventoryOccupancy(int occupiedSlots, int totalItems) {
 	public static final int MAIN_INVENTORY_SIZE = 36;
+	public static final int NEAR_FULL_SLOTS = MAIN_INVENTORY_SIZE - 3;
+	public static final InventoryOccupancy EMPTY = new InventoryOccupancy(0, 0);
 
-	private InventoryOccupancy() {
+	public static InventoryOccupancy measure(List<ItemStack> slots) {
+		if (slots.size() != MAIN_INVENTORY_SIZE) {
+			return EMPTY;
+		}
+		int occupied = 0;
+		int total = 0;
+		for (ItemStack stack : slots) {
+			if (!stack.isEmpty()) {
+				occupied++;
+				total += stack.getCount();
+			}
+		}
+		return new InventoryOccupancy(occupied, total);
 	}
 
-	public static boolean isFull(List<Boolean> occupiedSlots) {
-		return occupiedSlots.size() == MAIN_INVENTORY_SIZE
-				&& occupiedSlots.stream().allMatch(Boolean.TRUE::equals);
+	public boolean isFull() {
+		return occupiedSlots == MAIN_INVENTORY_SIZE;
 	}
 
-	public static int countOccupied(List<Boolean> occupiedSlots) {
-		return (int) occupiedSlots.stream().filter(Boolean.TRUE::equals).count();
+	public boolean isAtLeastNearFull() {
+		return occupiedSlots >= NEAR_FULL_SLOTS;
 	}
 }

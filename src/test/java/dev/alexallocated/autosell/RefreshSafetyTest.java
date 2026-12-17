@@ -17,6 +17,7 @@ import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_BATCH;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_SELL_COMMAND_FOR_RESYNC;
 import static dev.alexallocated.autosell.AutoSellStateMachine.Action.SEND_STALL_CHECK;
+import static dev.alexallocated.autosell.AutoSellStateMachine.Action.TRANSFER_RETRY_SCHEDULED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,8 +67,8 @@ class RefreshSafetyTest {
 		assertEquals(NONE, playing(26));
 		assertEquals(1, machine.failedRefreshes());
 		checkAfter(7, 31);
-		assertEquals(CLOSE_REFRESH_ONLY, menu(34, false));
-		assertEquals(REFRESH_LIMIT_REACHED, playing(34));
+		assertEquals(CLOSE_REFRESH_ONLY, menu(32, false));
+		assertEquals(REFRESH_LIMIT_REACHED, playing(32));
 		assertFalse(machine.isEnabled());
 	}
 
@@ -120,6 +121,65 @@ class RefreshSafetyTest {
 	}
 
 	@Test
+	void slowPickupsIntoTheSameStackPostponeChecksUntilTheyStop() {
+		settings = fastSettings(2);
+		for (int items = 1; items <= 64; items++) {
+			assertEquals(NONE, playing(1, items));
+			assertEquals(NONE, playing(1, items));
+		}
+		assertEquals(NONE, playing(1, 64));
+		assertEquals(SEND_STALL_CHECK, playing(1, 64));
+		assertEquals(BEGIN_TRANSFER, menu(33, false));
+		assertEquals(SEND_BATCH, menu(33, false));
+	}
+
+	@Test
+	void rearrangingItemsAndFlickeringSlotsDoNotPostponeRecovery() {
+		settings = new AutoSellSettings("Items verkaufen", 2, 5, 7, 9, 3, 26, 1, 1, 1, 1, 2, 5);
+		assertEquals(NONE, playing(34, 2000));
+		assertEquals(NONE, playing(35, 2000));
+		assertEquals(NONE, playing(33, 1936));
+		assertEquals(NONE, playing(34, 2000));
+		assertEquals(SEND_SELL_COMMAND_FOR_RESYNC, playing(33, 1936));
+		assertEquals(BEGIN_TRANSFER, menu(34, false));
+	}
+
+	@Test
+	void unrelatedScreensPauseTheTimerAndIgnoreTheirCounts() {
+		settings = fastSettings(2);
+		assertEquals(NONE, playing(33, 1900));
+		for (int tick = 0; tick < 100; tick++) {
+			assertEquals(NONE, machine.tick(new Input(true, false, new InventoryOccupancy(34, 2000),
+					false, false, false, false), settings));
+		}
+		assertEquals(1, machine.idleTicks());
+		assertEquals(1900, machine.peakItems());
+		assertEquals(NONE, playing(33, 1901));
+		assertEquals(0, machine.idleTicks());
+		assertEquals(SEND_SELL_COMMAND, playing(36));
+	}
+
+	@Test
+	void pickupsRestartTheBackoffButOnlyADepositClearsTheFailureCount() {
+		settings = fastSettings(2);
+		checkAfter(3, 10);
+		assertEquals(CLOSE_REFRESH_ONLY, menu(10, false));
+		assertEquals(NONE, playing(10));
+		for (int tick = 0; tick < 6; tick++) {
+			assertEquals(NONE, playing(10, 615));
+		}
+		assertEquals(NONE, playing(10, 616));
+		assertEquals(0, machine.idleTicks());
+		assertEquals(1, machine.failedRefreshes());
+		for (int tick = 0; tick < 6; tick++) {
+			assertEquals(NONE, playing(10, 616));
+		}
+		assertEquals(SEND_STALL_CHECK, playing(10, 616));
+		assertEquals(CLOSE_REFRESH_ONLY, menu(10, false));
+		assertEquals(REFRESH_LIMIT_REACHED, playing(10));
+	}
+
+	@Test
 	void aRefreshThatTransfersNothingIsAlsoAFailure() {
 		settings = fastSettings(1);
 		checkAfter(3, 30);
@@ -128,6 +188,43 @@ class RefreshSafetyTest {
 		assertEquals(BATCH_TIMED_OUT, menu(36, false));
 		assertEquals(CLOSE_SCREEN, menu(36, false));
 		assertEquals(REFRESH_LIMIT_REACHED, playing(36));
+	}
+
+	@Test
+	void threeMissingStacksStillRespectTheThreeCommandLimitWhenNoDepositArrives() {
+		settings = fastSettings(3);
+		assertEquals(NONE, playing(33));
+		assertEquals(SEND_SELL_COMMAND_FOR_RESYNC, playing(33));
+		for (int attempt = 1; attempt <= 3; attempt++) {
+			assertEquals(BEGIN_TRANSFER, menu(33, false));
+			assertEquals(SEND_BATCH, menu(33, false));
+			assertEquals(BATCH_TIMED_OUT, menu(33, false));
+			assertEquals(CLOSE_SCREEN, menu(33, false));
+			if (attempt < 3) {
+				assertEquals(TRANSFER_RETRY_SCHEDULED, playing(33));
+				assertEquals(NONE, playing(33));
+				assertEquals(SEND_SELL_COMMAND, playing(33));
+			} else {
+				assertEquals(REFRESH_LIMIT_REACHED, playing(33));
+			}
+			assertEquals(attempt, machine.failedRefreshes());
+		}
+		assertFalse(machine.isEnabled());
+		assertEquals(NONE, playing(36));
+	}
+
+	@Test
+	void aNormalSaleRetryCannotBypassTheIdleCheckIfTheInventoryIsNowFilling() {
+		settings = fastSettings(3);
+		assertEquals(SEND_SELL_COMMAND, playing(36));
+		assertEquals(NONE, playing(36));
+		assertEquals(SCREEN_RETRY_SCHEDULED, playing(36));
+		assertEquals(NONE, playing(33));
+		assertEquals(NONE, playing(33));
+		assertEquals(NONE, playing(34));
+		assertEquals(NONE, playing(35));
+		assertEquals(SEND_SELL_COMMAND, playing(36));
+		assertEquals(0, machine.failedRefreshes());
 	}
 
 	@Test
@@ -165,11 +262,16 @@ class RefreshSafetyTest {
 	}
 
 	private Action playing(int occupied) {
-		return machine.tick(new Input(true, true, occupied == 36, occupied, false, false, false, false), settings);
+		return playing(occupied, occupied * 64);
+	}
+
+	private Action playing(int occupied, int items) {
+		return machine.tick(new Input(true, true, new InventoryOccupancy(occupied, items),
+				false, false, false, false), settings);
 	}
 
 	private Action menu(int occupied, boolean deposited) {
-		return machine.tick(new Input(true, false, occupied == 36, occupied, true,
-				occupied == 36 && !deposited, deposited, deposited), settings);
+		return machine.tick(new Input(true, false, new InventoryOccupancy(occupied, occupied * 64), true,
+				occupied >= 33 && !deposited, deposited, deposited), settings);
 	}
 }

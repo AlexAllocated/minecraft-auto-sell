@@ -15,6 +15,8 @@ import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +47,56 @@ class SellTransferTest {
 		}
 		menu = ChestMenu.threeRows(7, inventory);
 		menu.getSlot(26).set(new ItemStack(Items.EMERALD));
+	}
+
+	private InventoryOccupancy snapshot() {
+		return InventoryOccupancy.measure(inventory.getNonEquipmentItems());
+	}
+
+	@Test
+	void countsItemsAndSlotsAndRejectsIncompleteInventoryData() {
+		inventory.setItem(7, ItemStack.EMPTY);
+		inventory.setItem(12, new ItemStack(Items.CARROT, 19));
+		assertEquals(new InventoryOccupancy(35, 34 * 64 + 19), snapshot());
+		assertEquals(InventoryOccupancy.EMPTY,
+				InventoryOccupancy.measure(inventory.getNonEquipmentItems().subList(0, 35)));
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {1, 2, 3})
+	void stalledInventoryCanStillFillTheSellWindow(int missing) {
+		var machine = new AutoSellStateMachine();
+		var settings = AutoSellSettings.defaults();
+		machine.toggle();
+		for (int index : List.of(10, 0, 35).subList(0, missing)) {
+			inventory.setItem(index, ItemStack.EMPTY);
+		}
+		inventory.setItem(9, new ItemStack(Items.WHEAT, 62));
+		for (int count = 62; count <= 64; count++) {
+			inventory.getItem(9).setCount(count);
+			for (int tick = 0; tick < settings.nearFullResyncTicks() - 1; tick++) {
+				var frame = new AutoSellStateMachine.Input(true, true, snapshot(), false, false, false, false);
+				assertEquals(AutoSellStateMachine.Action.NONE, machine.tick(frame, settings));
+			}
+		}
+		var idle = new AutoSellStateMachine.Input(true, true, snapshot(), false, false, false, false);
+		assertEquals(AutoSellStateMachine.Action.NONE, machine.tick(idle, settings));
+		assertEquals(AutoSellStateMachine.Action.SEND_SELL_COMMAND_FOR_RESYNC, machine.tick(idle, settings));
+		assertTrue(SellTransfer.ready(menu));
+		var open = new AutoSellStateMachine.Input(true, false, snapshot(), true, false, false, false);
+		assertEquals(AutoSellStateMachine.Action.BEGIN_TRANSFER, machine.tick(open, settings));
+		var transfer = new SellTransfer(menu, inventory);
+		var ready = new AutoSellStateMachine.Input(true, false, snapshot(), true, transfer.hasNext(), false, false);
+		assertEquals(AutoSellStateMachine.Action.SEND_BATCH, machine.tick(ready, settings));
+		transfer.sendBatch(settings.batchSize(), packets::add);
+		assertEquals(26, packets.size());
+		for (var packet : packets) {
+			assertEquals(64, menu.quickMoveStack(null, packet.slotNum()).getCount());
+		}
+		transfer.observe();
+		assertTrue(transfer.acknowledged());
+		assertEquals(1664, transfer.deposited());
+		assertTrue(menu.getSlot(26).getItem().is(Items.EMERALD));
 	}
 
 	@Test
@@ -157,7 +209,7 @@ class SellTransferTest {
 			if (open && transfer != null) {
 				transfer.observe();
 			}
-			var input = new AutoSellStateMachine.Input(true, !open, true, 36, open,
+			var input = new AutoSellStateMachine.Input(true, !open, snapshot(), open,
 					transfer != null && transfer.hasNext(),
 					transfer != null && transfer.deposited() > 0,
 					transfer != null && transfer.acknowledged());

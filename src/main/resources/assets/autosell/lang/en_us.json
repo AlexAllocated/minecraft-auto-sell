@@ -7,7 +7,7 @@
   "message.autosell.diagnostics_hint": "If Auto Sell misbehaves, press F7 immediately to mark the diagnostic log and copy its path",
   "message.autosell.diagnostics_saved": "Auto Sell diagnostic snapshot saved; log path copied to clipboard: %s",
   "message.autosell.diagnostics_unavailable": "Auto Sell could not write its diagnostic log; attach Minecraft's logs/latest.log instead",
-  "message.autosell.near_full_resync": "Auto Sell: inventory stayed at 35/36 occupied slots; refreshing it through the sell window",
+  "message.autosell.near_full_resync": "Auto Sell is refreshing the inventory because the item count stopped growing.",
   "message.autosell.screen_retry": "Auto Sell: sell window did not open; retry %s/%s scheduled",
   "message.autosell.transfer_retry": "Auto Sell: transfer did not complete; retry %s/%s scheduled",
   "message.autosell.auto_disabled": "Auto Sell recovery limit reached (%s retries); attach %s when reporting this problem, then use the toggle key to enable it again",

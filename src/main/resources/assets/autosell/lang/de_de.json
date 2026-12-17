@@ -7,7 +7,7 @@
   "message.autosell.diagnostics_hint": "Bei einem Fehler sofort F7 drücken, um das Diagnoseprotokoll zu markieren und seinen Pfad zu kopieren",
   "message.autosell.diagnostics_saved": "Diagnose-Schnappschuss gespeichert; Protokollpfad in die Zwischenablage kopiert: %s",
   "message.autosell.diagnostics_unavailable": "Das Diagnoseprotokoll konnte nicht geschrieben werden; stattdessen Minecrafts logs/latest.log anhängen",
-  "message.autosell.near_full_resync": "Automatischer Verkauf: Inventar blieb bei 35/36 belegten Plätzen; Aktualisierung durch das Verkaufsfenster",
+  "message.autosell.near_full_resync": "Der automatische Verkauf aktualisiert das Inventar, weil die Anzahl der Gegenstände nicht mehr steigt.",
   "message.autosell.screen_retry": "Automatischer Verkauf: Verkaufsfenster wurde nicht geöffnet; Versuch %s/%s folgt",
   "message.autosell.transfer_retry": "Automatischer Verkauf: Übertragung nicht abgeschlossen; Versuch %s/%s folgt",
   "message.autosell.auto_disabled": "Wiederherstellungsgrenze erreicht (%s Versuche); beim Melden %s anhängen und danach die Umschalttaste erneut drücken",

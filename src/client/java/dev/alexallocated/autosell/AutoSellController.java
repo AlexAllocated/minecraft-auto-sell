@@ -98,11 +98,9 @@ final class AutoSellController {
 		LocalPlayer player = client.player;
 		boolean inWorld = player != null && client.level != null;
 		boolean matchingScreen = inWorld && isMatchingSellScreen(client);
-		List<Boolean> occupiedSlots = inWorld ? mainInventoryOccupancy(player) : List.of();
-		boolean inventoryFull = InventoryOccupancy.isFull(occupiedSlots);
-		int occupiedInventorySlots = InventoryOccupancy.countOccupied(occupiedSlots);
+		InventoryOccupancy inventory = inWorld ? mainInventoryOccupancy(player) : InventoryOccupancy.EMPTY;
 		String screen = describeScreen(client);
-		observeClientState(client, inWorld, occupiedInventorySlots, screen);
+		observeClientState(client, inWorld, inventory.occupiedSlots(), screen);
 		if (matchingScreen && transfer != null) {
 			transfer.observe();
 		}
@@ -112,8 +110,7 @@ final class AutoSellController {
 				inWorld
 						&& client.gui.screen() == null
 						&& player.containerMenu == player.inventoryMenu,
-				inventoryFull,
-				occupiedInventorySlots,
+				inventory,
 				matchingScreen,
 				transfer != null && transfer.hasNext(),
 				transfer != null && transfer.deposited() > 0,
@@ -227,10 +224,8 @@ final class AutoSellController {
 				&& client.getConnection() != null;
 	}
 
-	private List<Boolean> mainInventoryOccupancy(LocalPlayer player) {
-		return player.getInventory().getNonEquipmentItems().stream()
-				.map(stack -> !stack.isEmpty())
-				.toList();
+	private InventoryOccupancy mainInventoryOccupancy(LocalPlayer player) {
+		return InventoryOccupancy.measure(player.getInventory().getNonEquipmentItems());
 	}
 
 	private void sendSellCommand(Minecraft client, String reason) {
@@ -320,8 +315,8 @@ final class AutoSellController {
 		}
 
 		if (occupiedInventorySlots != lastOccupiedInventorySlots
-				&& (occupiedInventorySlots >= InventoryOccupancy.MAIN_INVENTORY_SIZE - 2
-				|| lastOccupiedInventorySlots >= InventoryOccupancy.MAIN_INVENTORY_SIZE - 2)) {
+				&& (occupiedInventorySlots >= InventoryOccupancy.NEAR_FULL_SLOTS
+				|| lastOccupiedInventorySlots >= InventoryOccupancy.NEAR_FULL_SLOTS)) {
 			debugLog.event(
 					"inventory_boundary_changed",
 					"from=" + lastOccupiedInventorySlots
@@ -357,7 +352,7 @@ final class AutoSellController {
 					+ " screen=" + quoted(describeScreen(client));
 		}
 
-		int occupiedSlots = InventoryOccupancy.countOccupied(mainInventoryOccupancy(player));
+		InventoryOccupancy inventory = mainInventoryOccupancy(player);
 		boolean normalGameplay = client.gui.screen() == null && player.containerMenu == player.inventoryMenu;
 		return "tick=" + clientTicks
 				+ " inWorld=true"
@@ -365,11 +360,12 @@ final class AutoSellController {
 				+ " armed=" + stateMachine.isArmed()
 				+ " phase=" + stateMachine.phase()
 				+ " ticksRemaining=" + stateMachine.ticksRemaining()
-				+ " nearFullTicks=" + stateMachine.nearFullTicks()
-				+ " monitoringTicks=" + stateMachine.monitoringTicks()
+				+ " idleTicks=" + stateMachine.idleTicks()
+				+ " peakItems=" + stateMachine.peakItems()
 				+ " failedRefreshes=" + stateMachine.failedRefreshes()
 				+ " retriesUsed=" + stateMachine.retriesUsed()
-				+ " occupied=" + occupiedSlots + "/" + InventoryOccupancy.MAIN_INVENTORY_SIZE
+				+ " items=" + inventory.totalItems()
+				+ " occupied=" + inventory.occupiedSlots() + "/" + InventoryOccupancy.MAIN_INVENTORY_SIZE
 				+ " normalGameplay=" + normalGameplay
 				+ " screen=" + quoted(describeScreen(client))
 				+ " menuClass=" + player.containerMenu.getClass().getSimpleName()

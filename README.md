@@ -6,25 +6,28 @@ It was built for a server whose operators explicitly permit this automation. Che
 
 ## Download
 
-Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.1.2.jar`. The similarly named sources JAR is for developers and is not needed.
+Open the [latest release](https://github.com/AlexAllocated/minecraft-auto-sell/releases/latest), expand **Assets**, and download `autosell-1.1.3.jar`. The similarly named sources JAR is for developers and is not needed.
 
 ## Install
 
 1. Install Minecraft Java 26.2, [Fabric Loader 0.19.3 or newer](https://fabricmc.net/use/installer/), and a [Fabric API build for Minecraft 26.2](https://modrinth.com/mod/fabric-api).
-2. Remove the previous Auto Sell JAR, then copy the downloaded `autosell-1.1.2.jar` into the Minecraft `mods` directory.
+2. Remove the previous Auto Sell JAR, then copy the downloaded `autosell-1.1.3.jar` into the Minecraft `mods` directory.
 3. Join the server and press **F6** to enable Auto Sell. Press F6 again to disable it.
 
 The toggle appears under **Options > Controls > Key Binds > Auto Sell**, where it can be rebound. Auto Sell always starts disabled and resets to disabled after disconnecting.
 
 ## Refresh settings
 
-Launch Minecraft once after upgrading. Auto Sell adds the new fields to `config/autosell.json` and keeps your existing timing and batch settings. Close Minecraft before editing the file, then start it again.
+Version 1.1.3 keeps your existing `config/autosell.json`. Close Minecraft before editing the file, then start it again.
 
-- `stallCheckTicks` controls the first fallback check. The default is 300 ticks (15 seconds).
-- `partialRecheckTicks` controls the wait after a refresh finds fewer than 35 occupied slots. The default is 1,200 ticks (60 seconds).
+Auto Sell watches the total number of visible items across the main inventory and hotbar. Each new high since monitoring began restarts the idle timer, even when a pickup adds to an existing stack. Rearranging stacks or watching one flicker in and out leaves the timer running.
+
+- `nearFullResyncTicks` allows an earlier check at 33–35 occupied slots after 100 idle ticks (5 seconds) by default.
+- `stallCheckTicks` controls the first general check. The default is 300 idle ticks (15 seconds).
+- `partialRecheckTicks` controls the general check after a refresh finds fewer than 33 occupied slots. The default is 1,200 idle ticks (60 seconds).
 - `maxFailedRefreshes` stops Auto Sell on the specified number of consecutive refreshes without a deposit. The default is 3. Check your farm and press **F6** to restart.
 
-For example, use `600` and `2400` for the two timers to check after 30 seconds and wait two minutes between empty checks. The existing 35-slot timer (`nearFullResyncTicks`) can still trigger an earlier refresh. Full inventories sell immediately.
+For example, use `600` for `stallCheckTicks` and `2400` for `partialRecheckTicks` to check after 30 seconds of inactivity and wait two minutes between empty checks. The near-full check can still trigger earlier. Full inventories sell immediately.
 
 A successful deposit followed by closing the window clears the streak. Opening and closing an empty window, changes to the visible slot count, and repeated attempts to close the same window cannot reset it. A refresh that times out counts once even if the menu arrives late. The normal retry limit still applies to technical failures.
 
@@ -36,7 +39,7 @@ At 26 stacks of 64, reaching four million items per hour requires a new sale rou
 
 ## Reporting a problem
 
-Auto Sell writes a dedicated diagnostic history to `logs/autosell-debug.log` inside the active Minecraft installation or launcher instance. It records state transitions, timers, screen titles, inventory and sell-menu item IDs/counts, container state IDs, batch sizes, expected and observed deposits, retries, and a snapshot every 10 seconds while enabled. It does not record chat, coordinates, the player name, or the server address.
+Auto Sell writes a dedicated diagnostic history to `logs/autosell-debug.log` inside the active Minecraft installation or launcher instance. It records state transitions, idle ticks, current and peak item counts, screen titles, inventory and sell-menu item IDs/counts, container state IDs, batch sizes, expected and observed deposits, retries, and a snapshot every 10 seconds while enabled. It does not record chat, coordinates, the player name, or the server address.
 
 When the problem is visible:
 
@@ -51,10 +54,10 @@ The F7 diagnostic key appears alongside F6 under **Options > Controls > Key Bind
 ## Behavior and safeguards
 
 - Only the 36 main inventory/hotbar slots are monitored and moved. Armor and offhand are untouched.
-- A sale starts when none of those 36 slots are empty. Partially filled stacks still count as occupied.
-- At 35 occupied slots for five seconds, Auto Sell opens the sell menu to refresh the inventory. This also sells a genuine 35-slot load.
-- A second check covers invisible stacks even if the count stays below 35 or keeps changing. After 15 seconds of monitoring a nonempty inventory without a sale, Auto Sell opens the sell menu for a fresh count. After the first sale this works even if every slot appears empty. Other screens pause the timer.
-- If the refreshed count is below 35, Auto Sell closes the menu without moving anything. It waits a minute before another such check. A full inventory or the normal 35-slot check still takes priority.
+- A full inventory starts a sale immediately. Partially filled stacks count as occupied.
+- If the visible item total stops growing, Auto Sell opens the sell menu to refresh the inventory. The default wait is 5 seconds with one to three empty slots and 15 seconds with more empty slots. Other screens pause the timer. An empty inventory starts being checked only after the first sale.
+- If the refreshed inventory has at least 33 occupied slots, Auto Sell can sell the visible stacks even when two or three stacks are still missing. This also applies to a genuine 33–35 slot load that stopped filling.
+- If 32 or fewer slots are occupied after a refresh, Auto Sell closes the menu without moving anything. The next general check waits a minute by default. A full inventory or the near-full check can still trigger sooner.
 - Auto Sell waits for server menu data before choosing stacks. If the same sell window stays open after a close request, the mod retries closing it within the configured retry limit.
 - The mod only deposits into a standard chest-style screen whose plain title is exactly `Items verkaufen`.
 - The cursor must be empty. Auto Sell only clicks player slots in the same open menu. It reserves the bottom-right confirmation button even if that button loads late.
@@ -98,9 +101,9 @@ Timing values use client game ticks, normally 20 per second.
 | `configVersion` | `3` | Internal config schema version used to migrate older defaults. Leave this value unchanged. |
 | `windowTitle` | `Items verkaufen` | Exact plain title required before the mod will treat a container as the sell menu. |
 | `screenTimeoutTicks` | `100` | Wait up to 5 seconds for `/sell` to open the menu. |
-| `nearFullResyncTicks` | `100` | Open `/sell` after exactly 35/36 slots remain occupied for this long (5 seconds) to refresh a possibly invisible slot. |
-| `stallCheckTicks` | `300` | First fallback interval in ticks (15 seconds). |
-| `partialRecheckTicks` | `1200` | Fallback interval after an unsuccessful refresh (60 seconds). |
+| `nearFullResyncTicks` | `100` | Earlier refresh after 5 idle seconds with 33–35 slots occupied. |
+| `stallCheckTicks` | `300` | First general refresh after 15 idle seconds. |
+| `partialRecheckTicks` | `1200` | General refresh after 60 idle seconds following a partial inventory check. |
 | `maxFailedRefreshes` | `3` | Consecutive unsuccessful refreshes before automatic shutdown. |
 | `batchSize` | `26` | Maximum stacks per batch, from 1 to 36. Set to 1 for one server-confirmed move at a time. |
 | `clickDelayTicks` | `1` | Ticks between confirmation of a batch and the next batch in the same window. |
@@ -120,7 +123,7 @@ JDK 25 is required. The included Gradle wrapper downloads the rest of the toolch
 ./gradlew build
 ```
 
-The installable JAR is written to `build/libs/autosell-1.1.2.jar`.
+The installable JAR is written to `build/libs/autosell-1.1.3.jar`.
 
 Pushing a version tag such as `v1.0.0` runs the release workflow. The workflow requires the tag to match `mod_version`, runs the full build and tests, creates a SHA-256 checksum, and publishes both files on a GitHub release.
 
